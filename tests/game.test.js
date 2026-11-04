@@ -116,6 +116,25 @@ function createGame(options = {}) {
   const math = Object.create(Math);
   math.random = Math.random;
   vm.runInNewContext(script, { window, document, requestAnimationFrame, console, Blob, Math: math }, { filename: 'game.js' });
+  // Older combat/terrain tests use tier numbers as concise test setup only.
+  // Translate them into real equipped crafted tools; the actual game never has tiers.
+  if (options.legacyTools !== false) {
+    const g = window.MiningSim, material = [null, 'stone', 'copper', 'iron', 'titanium'];
+    const tools = {};
+    for (const kind of ['pickaxe', 'sword']) Object.defineProperty(tools, kind, {
+      get() { const tool = g.equipment[kind]; return tool ? material.indexOf(g.ITEMS[tool.item].material) : 0; },
+      set(tier) { const mercury = kind === 'sword' && !!g.equipment.sword?.mercury;
+        g.equipment[kind] = tier ? g.makeTool(material[tier], kind, mercury) : null; },
+    });
+    Object.defineProperty(g.state, 'tools', { value: tools, configurable: true });
+    Object.defineProperty(g.state, 'mercurySword', { configurable: true,
+      get() { return !!g.equipment.sword?.mercury; },
+      set(enabled) { if (!g.equipment.sword) g.equipment.sword = g.makeTool('stone', 'sword');
+        if (enabled) g.state.mercuryDiscovered = true;
+        g.equipment.sword.mercury = !!enabled;
+        g.equipment.sword.durability = g.maxToolUses(g.equipment.sword); },
+    });
+  }
   const step = (frames = 1, frameMs = 50) => {
     for (let i = 0; i < frames; i++) {
       now += frameMs;
@@ -126,6 +145,11 @@ function createGame(options = {}) {
   };
   if (options.autoStart !== false) {
     elements.play.click();
+    if (options.legacyTools !== false) {
+      window.MiningSim.equipment.pickaxe = window.MiningSim.makeTool('stone', 'pickaxe');
+      window.MiningSim.equipment.sword = window.MiningSim.makeTool('stone', 'sword');
+      window.MiningSim.storage.stone = 0;
+    }
     step(2);
   }
   return { game: window.MiningSim, elements, step, math, listeners, window, document };
@@ -208,16 +232,16 @@ test('stored resources survive death and resource totals are halved across stack
   assert.equal(game.countItem('coal'), 4);
   assert.equal(game.state.tools.sword, 2);
   game.start();
-  assert.equal(game.storage.stone, 0);
+  assert.equal(game.storage.stone, 6);
 });
 
 test('withdrawals only move what fits and preserve the rest in storage', () => {
   const { game } = createGame();
-  game.addItem('stone', 989);
+  game.addItem('stone', 1979);
   game.storage.stone = 20;
   game.openStation('storage');
   assert.equal(game.withdrawFromStorage('stone', 20), 1);
-  assert.equal(game.countItem('stone'), 990);
+  assert.equal(game.countItem('stone'), 1980);
   assert.equal(game.storage.stone, 19);
   assert.equal(game.withdrawFromStorage('stone', 19), 0);
   assert.equal(game.storage.stone, 19);
@@ -251,7 +275,7 @@ test('melting closes the menu, erupts, then collects exactly one ingot', () => {
 
 test('full bags cannot consume a melt or discard loaded fuel', () => {
   const { game, elements } = createGame();
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.melter.copper = 1;
   game.melter.coal = 1;
   game.openStation('melter');
@@ -286,7 +310,7 @@ test('mined ore pops upward and follows the player before reaching the bag', () 
 
 test('an overfull pickup remains in its cave until the player makes room', () => {
   const { game, step } = createGame();
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.enterLevel('stage1');
   mine(game, game.COAL);
   step(24);
@@ -332,21 +356,16 @@ test('flight in progress is credited once before a transition or death penalty',
   assert.equal(game.level.id, 'home');
 });
 
-test('forge upgrades and original tool balance still work', () => {
+test('the Forge crafts Copper tools using liquid Copper', () => {
   const { game, elements } = createGame();
-  assert.equal(game.pickaxeHits(game.TILES[game.STONE]), 1);
-  assert.equal(game.pickaxeHits(game.TILES[game.COAL]), 1);
   assert.equal(game.pickaxeHits(game.TILES[game.COPPER]), 2);
-  game.addItem('ingot', 3);
-  game.openStation('forge');
-  elements['upgrade-pickaxe'].click();
-  assert.equal(game.state.tools.pickaxe, 2);
+  game.addItem('ingot', 6); game.openStation('forge');
+  const row = elements['forge-recipes'].children[1];
+  row.children[1].click(); row.children[2].click();
   assert.equal(game.countItem('ingot'), 0);
+  equipCrafted(game, 'copperPickaxe'); equipCrafted(game, 'copperSword');
   assert.equal(game.pickaxeHits(game.TILES[game.COPPER]), 1);
-  game.addItem('ingot', 3);
-  elements['upgrade-sword'].click();
   assert.equal(game.tierDamage(), 15);
-  assert.equal(game.countItem('ingot'), 0);
 });
 
 test('repeated melts produce three collectible ingots for a real forge upgrade', () => {
@@ -366,14 +385,15 @@ test('repeated melts produce three collectible ingots for a real forge upgrade',
   assert.equal(game.countItem('coal'), 0);
   assert.equal(game.countItem('copper'), 0);
   game.openStation('forge');
-  elements['upgrade-pickaxe'].click();
+  assert.equal(game.craftTool('copper', 'pickaxe'), true);
+  equipCrafted(game, 'copperPickaxe');
   assert.equal(game.state.tools.pickaxe, 2);
   assert.equal(game.countItem('ingot'), 0);
 });
 
 test('an ingot stays recoverable if the bag fills during its flight', () => {
   const { game, elements, step } = createGame();
-  game.addItem('stone', 891); // nine full stacks; one empty slot for an ingot
+  game.addItem('stone', 1881); // nineteen full stacks; one empty slot for an ingot
   game.melter.coal = 1;
   game.melter.copper = 1;
   game.openStation('melter');
@@ -409,14 +429,50 @@ function reachableWalkableTiles(game, level) {
   return seen;
 }
 
+
+// Older traversal scenarios now mine the real covering block before using a
+// down staircase. This exercises the same equipment and mining code as players.
+function openHomeElevator(game) {
+  if (game.level.id !== 'home') game.enterLevel('home');
+  const lift = game.level.elevators[0];
+  game.player.x = lift.x; game.player.y = lift.y;
+  assert.equal(game.useElevator(lift), true);
+  return lift;
+}
+
+function assertExitReachable(game, area) {
+  const exit = area.stairsDown, reachable = reachableWalkableTiles(game, area);
+  assert.ok([[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy]) =>
+    reachable.has(`${exit.tx + dx},${exit.ty + dy}`)), `${area.id} exit cover has a reachable side`);
+}
+function uncoverExit(game, exit = game.level.stairsDown) {
+  const area = game.level;
+  if (!exit || !area.stairsDown || exit.tx !== area.stairsDown.tx || exit.ty !== area.stairsDown.ty ||
+      game.getTile(exit.tx, exit.ty) === game.STAIRS_DOWN) return;
+  assert.ok(game.equipment.pickaxe, 'these traversal tests need a real pickaxe');
+  assertExitReachable(game, area);
+  const reachable = reachableWalkableTiles(game, area);
+  const [dx,dy] = [[1,0],[-1,0],[0,1],[0,-1]].find(([x,y]) => reachable.has(`${exit.tx+x},${exit.ty+y}`));
+  game.player.x = game.camera.x = (exit.tx + dx + 0.5) * 32;
+  game.player.y = game.camera.y = (exit.ty + dy + 0.5) * 32;
+  game.pointer.inside = true; game.pointer.x = 640 - dx * 32; game.pointer.y = 400 - dy * 32;
+  const previous = game.state.tool;
+  game.selectTool('pickaxe');
+  for (let hits = 0; game.getTile(exit.tx,exit.ty) !== game.STAIRS_DOWN && hits < 20; hits++) {
+    game.state.cooldown = 0; game.swing();
+  }
+  assert.equal(game.getTile(exit.tx,exit.ty), game.STAIRS_DOWN);
+  game.selectTool(previous);
+}
+
 test('the new stairs lead from Cave Entrance to Dreadful Tunnels and back', () => {
   const { game, elements, step } = createGame();
   game.enterLevel('stage1');
   const cave = game.level;
   const down = cave.stairsDown;
   assert.equal(cave.downTarget, 'stage2');
-  assert.equal(cave.tiles[down.ty * cave.w + down.tx], game.STAIRS_DOWN);
-  assert.ok(reachableWalkableTiles(game, cave).has(`${down.tx},${down.ty}`));
+  assert.equal(cave.tiles[down.ty * cave.w + down.tx], game.STONE);
+  assertExitReachable(game, cave); uncoverExit(game, down);
 
   game.player.x = (down.tx + 0.5) * 32;
   game.player.y = (down.ty + 0.5) * 32;
@@ -515,31 +571,12 @@ test('the Melter selects iron safely and produces animated iron ingots', () => {
   assert.equal(game.countItem('ingot'), 0);
 });
 
-test('T3 requires a T2 tool and three iron ingots, without spending copper', () => {
-  const { game, elements } = createGame();
-  game.addItem('ironIngot', 6);
-  game.openStation('forge');
-  assert.equal(elements['upgrade-pickaxe'].disabled, true);
-  assert.equal(game.upgradeTool('pickaxe'), false);
-  assert.equal(game.state.tools.pickaxe, 1);
-  game.addItem('ingot', 3);
-  elements['upgrade-pickaxe'].click();
-  assert.equal(game.state.tools.pickaxe, 2);
-  assert.equal(game.countItem('ironIngot'), 6);
-  elements['upgrade-pickaxe'].click();
-  assert.equal(game.state.tools.pickaxe, 3);
-  assert.equal(game.countItem('ironIngot'), 3);
-  assert.equal(elements['upgrade-pickaxe'].textContent, 'Upgrade · 3 titanium');
-  assert.equal(game.pickaxeHits(game.TILES[game.IRON]), 2);
-
-  game.addItem('ingot', 3);
-  elements['upgrade-sword'].click();
-  assert.equal(game.state.tools.sword, 2);
-  elements['upgrade-sword'].click();
-  assert.equal(game.state.tools.sword, 3);
-  assert.equal(game.tierDamage(), 30);
-  assert.equal(game.countItem('ironIngot'), 0);
-  assert.equal(elements['forge-iron-ingots'].textContent, '0');
+test('Iron tools craft independently using three liquid Iron, without spending Copper', () => {
+  const { game } = createGame(); game.addItem('ironIngot', 6); game.addItem('ingot', 3);
+  game.openStation('forge'); assert.equal(game.craftTool('iron', 'pickaxe'), true);
+  assert.equal(game.craftTool('iron', 'sword'), true); assert.equal(game.countItem('ironIngot'), 0);
+  assert.equal(game.countItem('ingot'), 3); equipCrafted(game, 'ironPickaxe'); equipCrafted(game, 'ironSword');
+  assert.equal(game.pickaxeHits(game.TILES[game.IRON]), 2); assert.equal(game.tierDamage(), 30);
 });
 
 test('iron and iron ingots work with storage and remain safe after death', () => {
@@ -719,7 +756,7 @@ test('moles stay inside the unbreakable outer boundary', () => {
 
 test('a full bag leaves iron and fuel safely in the Melter', () => {
   const { game, elements } = createGame();
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.melter.selectedOre = 'iron';
   game.melter.iron = 1;
   game.melter.coal = 1;
@@ -807,7 +844,7 @@ test('Stage 2 and Stage 3 have the requested titles and connected two-way stairs
   const stage2 = game.level;
   const down = stage2.stairsDown;
   assert.equal(stage2.downTarget, 'stage3');
-  assert.ok(reachableWalkableTiles(game, stage2).has(`${down.tx},${down.ty}`));
+  assertExitReachable(game, stage2); uncoverExit(game, down);
   game.player.x = (down.tx + 0.5) * 32;
   game.player.y = (down.ty + 0.5) * 32;
   game.state.transitionLock = 0;
@@ -1017,7 +1054,7 @@ test('a defeated prospector drops all collected ore even with a full bag or a le
   const prospector = prospectingArena(game);
   prospector.haul.gold = 2;
   prospector.haul.silver = 3;
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.player.x = prospector.x - 32;
   game.player.y = prospector.y;
   aimSwordAt(game, prospector);
@@ -1148,7 +1185,7 @@ test('large prospector hauls stack and preserve overflow until there is room', (
   const prospector = prospectingArena(game);
   prospector.haul.gold = 150;
   prospector.haul.silver = 100;
-  game.addItem('stone', 792); // eight occupied slots; the haul needs four
+  game.addItem('stone', 1782); // eighteen occupied slots; the haul needs four
   game.player.x = prospector.x - 32;
   game.player.y = prospector.y;
   aimSwordAt(game, prospector);
@@ -1263,7 +1300,7 @@ test('prospectors wait eight seconds between dynamite throws', () => {
 });
 
 test('every area restores all original tiles and clears mining damage when revisited', () => {
-  for (const id of ['home', 'stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6', 'stage7', 'stage8', 'stage9', 'stage10', 'stage11', 'stage12', 'stage13', 'special']) {
+  for (const id of ['home', 'stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6', 'stage7', 'stage8', 'stage9', 'stage10', 'stage11', 'stage12', 'stage13', 'stage14', 'special']) {
     const { game } = createGame();
     if (id !== 'home') game.enterLevel(id);
     const area = game.level;
@@ -1318,7 +1355,7 @@ test('restored rock cannot bury a full-bag pickup or duplicate it', () => {
   game.enterLevel('stage3');
   game.level.prospectorTimer = 999;
   const ore = findReachableOre(game, game.GOLD);
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.player.x = (ore.adjacentX + 0.5) * 32;
   game.player.y = (ore.adjacentY + 0.5) * 32;
   game.camera.x = game.player.x;
@@ -1423,6 +1460,7 @@ test('mined ore and cracks reset after a real stair trip, without losing the pic
 
   // Trigger the actual down stairs, then the up stairs in Auag Cavern.
   const down = stage2.stairsDown;
+  uncoverExit(game, down); original[down.ty * stage2.w + down.tx] = game.STAIRS_DOWN;
   game.player.x = (down.tx + 0.5) * 32;
   game.player.y = (down.ty + 0.5) * 32;
   game.state.transitionLock = 0;
@@ -1508,8 +1546,8 @@ test('Auag Cavern leads both ways to Stalag Cavern with its requested title', ()
   const stage3 = game.level;
   const down = stage3.stairsDown;
   assert.equal(stage3.downTarget, 'stage4');
-  assert.equal(stage3.tiles[down.ty * stage3.w + down.tx], game.STAIRS_DOWN);
-  assert.ok(reachableWalkableTiles(game, stage3).has(`${down.tx},${down.ty}`));
+  assert.equal(stage3.tiles[down.ty * stage3.w + down.tx], game.STONE);
+  assertExitReachable(game, stage3); uncoverExit(game, down);
   game.player.x = (down.tx + 0.5) * 32;
   game.player.y = (down.ty + 0.5) * 32;
   game.state.transitionLock = 0;
@@ -1806,7 +1844,7 @@ test('Stage 4 Prospectors navigate around stalagmites and mine Gold normally', (
 
 test('stalagmites reset on return without burying a full-bag Calcite drop', () => {
   const { game, step } = createGame();
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.enterLevel('stage4');
   game.level.prospectorTimer = game.level.slimeTimer = game.level.spiderTimer = 999;
   const area = game.level;
@@ -1974,8 +2012,8 @@ test('Stalag Cavern has a clear two-way stair connection to Alumina Cave', () =>
   game.enterLevel('stage4');
   const stage4 = game.level, down = stage4.stairsDown;
   assert.equal(stage4.downTarget, 'stage5');
-  assert.equal(stage4.tiles[down.ty * stage4.w + down.tx], game.STAIRS_DOWN);
-  assert.ok(reachableWalkableTiles(game, stage4).has(`${down.tx},${down.ty}`));
+  assert.equal(stage4.tiles[down.ty * stage4.w + down.tx], game.STONE);
+  assertExitReachable(game, stage4); uncoverExit(game, down);
   for (const key of stage4.stalagmites) {
     const [x, y] = key.split(',').map(Number);
     assert.ok(Math.hypot(x - down.tx, y - down.ty) >= 4, 'arrival and stairs must stay clear');
@@ -2081,7 +2119,7 @@ test('Bauxite safely selects in the Melter and becomes Aluminum with coal', () =
 
 test('Alumina terrain resets without losing a Bauxite drop or player progress', () => {
   const { game, step } = createGame();
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.enterLevel('stage5');
   game.level.slimeTimer = game.level.spiderTimer = game.level.golemTimer = 999;
   const area = game.level, ore = findReachableOre(game, game.BAUXITE);
@@ -2297,7 +2335,7 @@ test('the Coin Trader applies all four exact coal rates and updates visible rows
 test('coin conversions are atomic in a full bag and can reuse a freed slot or an existing stack', () => {
   {
     const { game, elements } = createGame();
-    game.addItem('stone', 891); // nine full stacks
+    game.addItem('stone', 1881); // nineteen full stacks
     game.addItem('copper', 2); // tenth slot, cannot free it by pressing just one
     game.openStation('press');
     assert.equal(elements['press-copper'].disabled, true);
@@ -2322,7 +2360,7 @@ test('coin conversions are atomic in a full bag and can reuse a freed slot or an
   }
   {
     const { game } = createGame();
-    game.addItem('stone', 891);
+    game.addItem('stone', 1881);
     game.addItem('copperCoin', 3);
     game.openStation('trader');
     assert.equal(game.tradeCoin('copper'), false);
@@ -2437,7 +2475,7 @@ test('a Golem resets its movement counter and can disable again', () => {
 
 test('failed full-bag presses do not unlock trades; Aluminum exchanges need room for all four Coal', () => {
   const { game, elements } = createGame();
-  game.addItem('stone', 891);
+  game.addItem('stone', 1881);
   game.addItem('silver', 2);
   game.openStation('press');
   assert.equal(game.pressCoin('silver'), false);
@@ -2455,7 +2493,7 @@ test('failed full-bag presses do not unlock trades; Aluminum exchanges need room
   game.closeStation();
   game.addItem('aluminumCoin', 1); // coin stack will survive trading one
   game.addItem('coal', 98); // room for only one of four Coal
-  game.addItem('stone', 792); // eight more slots; bag is full
+  game.addItem('stone', 1782); // eighteen more slots; bag is full
   game.openStation('trader');
   assert.equal(elements['trade-aluminum'].disabled, true);
   assert.equal(game.tradeCoin('aluminum'), false);
@@ -2490,7 +2528,7 @@ test('the pause button saves a browser slot and Continue restores it after a rel
   assert.equal(next.game.countItem('iron'), 23);
   assert.equal(next.game.state.hp, 65);
   assert.equal(next.game.state.tools.pickaxe, 2);
-  assert.equal(next.elements['pickaxe-tier'].textContent, 'T2');
+  assert.equal(next.elements['pickaxe-tier'].textContent, '40/40');
   next.elements.resume.click();
   assert.equal(next.game.state.mode, 'playing');
 });
@@ -2530,6 +2568,43 @@ function comparableSave(game) {
   const save = JSON.parse(game.createSaveText());
   delete save.savedAt;
   return save;
+}
+
+// When an older covered exit is upgraded, only previously undisturbed floor in
+// the corresponding room may become solid. Everything else remains exact.
+function assertLegacyFormationOnly(game, id, expected, actual) {
+  const area = game.levels[id], width = area.w;
+  assert.equal(actual.length, expected.length);
+  const regions = {
+    home: (x,y) => (x>=8 && x<=10 && y>=9 && y<=12) || (x>=2 && x<=24 && y>=13 && y<=14),
+    stage1: (x,y) => x>=10 && x<=14 && y>=30 && y<=33,
+    stage2: (x,y) => x>=38 && x<=41 && y>=36 && y<=38,
+    stage3: (x,y) => x>=37 && x<=41 && y>=36 && y<=40,
+    stage4: (x,y) => x>=40 && x<=44 && y>=36 && y<=41,
+    stage5: (x,y) => x>=40 && x<=44 && y>=36 && y<=41,
+    stage6: (x,y) => x>=42 && x<=45 && y>=35 && y<=38,
+    stage7: (x,y) => (x>=41 && x<=42 && y>=35 && y<=37) || (x===36 && (y===35 || y===36)),
+    stage8: (x,y) => x>=61 && x<=64 && y>=41 && y<=43,
+    stage9: (x,y) => x>=61 && x<=66 && y>=40 && y<=43,
+    stage10: (x,y) => x>=28 && x<=31 && y>=4 && y<=7,
+    stage11: (x,y) => x>=69 && x<=75 && y>=11 && y<=15,
+    stage12: (x,y) => x>=68 && x<=74 && y>=35 && y<=38,
+  };
+  for (let at=0; at<expected.length; at++) {
+    if (actual[at] === expected[at]) continue;
+    const x=at%width, y=Math.floor(at/width);
+    assert.equal(expected[at], game.FLOOR, `${id} ${x},${y}: never replace saved rock or mining progress`);
+    assert.ok(game.TILES[actual[at]].solid, `${id} ${x},${y}: only add solid formation`);
+    assert.ok(regions[id] && regions[id](x,y), `${id} ${x},${y}: change stays beside the exit`);
+  }
+}
+function assertLegacyAreaPreserved(game, id, expected, actual) {
+  const normalized = structuredClone(actual);
+  for (const field of ['tiles','originalTiles']) {
+    assertLegacyFormationOnly(game, id, expected[field], actual[field]);
+    normalized[field] = expected[field];
+  }
+  assert.deepEqual(normalized, expected, `${id}: all non-terrain state remains exact`);
 }
 
 test('portable saves round-trip every visited area, inventory, stations, enemies and projectiles', () => {
@@ -2837,7 +2912,7 @@ test('naturally spawned enemies and timers in every cave remain saveable during 
   const storage = createMemoryStorage();
   const live = createGame({ storage });
   live.game.state.invuln = 999; // avoid ending this serialization smoke test in combat
-  for (const id of ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6', 'stage7', 'stage8', 'stage9', 'stage10', 'stage11', 'stage12', 'stage13', 'special']) {
+  for (const id of ['stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6', 'stage7', 'stage8', 'stage9', 'stage10', 'stage11', 'stage12', 'stage13', 'stage14', 'special']) {
     live.game.enterLevel(id);
     live.step(100);
     assert.equal(live.game.level.id, id);
@@ -2893,6 +2968,7 @@ test('a file-picker confirmation expires if the player resumes before selecting 
 // Stages 6–7 and the hidden Mercury cave: exercise actual gameplay functions,
 // the real frame loop, and both old and new save formats.
 function moveToStairs(game, step, stairs) {
+  uncoverExit(game, stairs);
   game.player.x = (stairs.tx + 0.5) * 32;
   game.player.y = (stairs.ty + 0.5) * 32;
   game.state.transitionLock = 0;
@@ -2933,14 +3009,14 @@ test('new stairs connect Alumina Cave, Luscious Cave and Spiral Cavern in both d
   const { game, elements, step } = createGame();
   game.enterLevel('stage5');
   const stage5 = game.level;
-  assert.ok(reachableWalkableTiles(game, stage5).has(`${stage5.stairsDown.tx},${stage5.stairsDown.ty}`));
+  assertExitReachable(game, stage5);
   moveToStairs(game, step, stage5.stairsDown);
   assert.equal(game.level.id, 'stage6');
   assert.equal(elements['stage-name'].textContent, 'Luscious Cave');
   assert.equal(elements['area-kicker'].textContent, 'Stage 06');
   assert.equal(elements['area-subtitle'].textContent, 'A peaceful break from the monsters');
   const stage6 = game.level;
-  assert.ok(reachableWalkableTiles(game, stage6).has(`${stage6.stairsDown.tx},${stage6.stairsDown.ty}`));
+  assertExitReachable(game, stage6);
   moveToStairs(game, step, stage6.stairsDown);
   assert.equal(game.level.id, 'stage7');
   assert.equal(elements['stage-name'].textContent, 'Spiral Cavern');
@@ -3004,6 +3080,7 @@ test('Spiral Cavern has a connected winding route to the secret seam, including 
   const adjacent = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   assert.ok(adjacent.some(([dx, dy]) => normal.has(`${seam.tx + dx},${seam.ty + dy}`)));
   assert.equal(area.tiles[seam.ty * area.w + seam.tx], game.TITANIUM);
+  uncoverExit(game); // a solid cover can temporarily narrow the Golem's route
   const big = reachableForRadius(game, area, game.BALANCE.golemRadius);
   assert.ok(big.has('39,36'), 'the Golem-sized route must reach the center of the coils');
   assert.ok(normal.size > 1000, 'the spiral should have substantial traversable space');
@@ -3125,38 +3202,19 @@ test('Mercury Golems are faster and harder-hitting, but less healthy and use the
   assert.equal(game.state.hp, 45, 'reactivated Mercury Golem deals 55 damage');
 });
 
-test('T4 costs raw Titanium, improves pickaxe thresholds and kills a reinforced Golem in eight hits', () => {
-  const { game, elements } = createGame();
-  game.state.tools.pickaxe = 3; game.state.tools.sword = 3;
-  const t3 = Object.fromEntries(Object.entries(game.TILES).filter(([, def]) => def.hits).map(([id, def]) => [id, game.pickaxeHits(def)]));
-  game.openStation('forge');
-  game.addItem('titanium', 5);
-  elements['upgrade-pickaxe'].click();
-  assert.equal(game.state.tools.pickaxe, 4);
-  assert.equal(game.countItem('titanium'), 2);
-  elements['upgrade-sword'].click();
-  assert.equal(game.state.tools.sword, 3, 'upgrade cannot spend fewer than three Titanium');
-  game.addItem('titanium', 1);
-  elements['upgrade-sword'].click();
-  assert.equal(game.state.tools.sword, 4);
-  assert.equal(game.countItem('titanium'), 0);
-  assert.equal(elements['upgrade-pickaxe'].textContent, 'Maxed');
-  assert.equal(elements['upgrade-sword'].textContent, 'Maxed');
-  for (const [id, hits] of Object.entries(t3)) assert.equal(game.pickaxeHits(game.TILES[id]), Math.max(1, hits - 2));
-  assert.equal(game.tierDamage(), 35);
-  game.closeStation(); game.enterLevel('stage5');
-  const golem = game.makeGolem(game.player.x + 32, game.player.y);
-  game.golems.push(golem);
+test('Titanium tools require liquid Titanium and retain their former mining and sword strength', () => {
+  const { game } = createGame(); game.state.tools.pickaxe = 3;
+  const ironHits = Object.fromEntries(Object.entries(game.TILES).filter(([, def]) => def.hits).map(([id, def]) => [id, game.pickaxeHits(def)]));
+  game.addItem('titanium', 6); game.openStation('forge');
+  assert.equal(game.craftTool('titanium', 'pickaxe'), false, 'raw ore must be melted first');
+  game.addItem('liquidTitanium', 6); assert.equal(game.craftTool('titanium', 'pickaxe'), true);
+  assert.equal(game.craftTool('titanium', 'sword'), true); equipCrafted(game, 'titaniumPickaxe'); equipCrafted(game, 'titaniumSword');
+  for (const [id, hits] of Object.entries(ironHits)) assert.equal(game.pickaxeHits(game.TILES[id]), Math.max(1, hits - 2));
+  assert.equal(game.tierDamage(), 35); assert.equal(game.equipment.sword.durability, 80);
+  game.closeStation(); game.enterLevel('stage5'); const golem = game.makeGolem(game.player.x + 32, game.player.y); game.golems.push(golem);
   aimSwordAt(game, golem); game.state.tools.sword = 4;
-  for (let i = 0; i < 7; i++) { game.state.cooldown = 0; game.swing(); }
-  assert.equal(golem.hp, 25); assert.equal(golem.dead, false);
-  game.state.cooldown = 0; game.swing();
+  for (let hit = 0; hit < 8; hit++) { game.state.cooldown = 0; game.swing(); }
   assert.equal(golem.dead, true);
-  const large = game.makeSlime(game.player.x + 32, game.player.y, false, true);
-  assert.equal(large.hp, 120, 'Large Slime health is doubled');
-  game.slimes.push(large);
-  for (let i = 0; i < 4; i++) { game.state.cooldown = 0; game.swing(); }
-  assert.equal(large.dead, true, 'four T4 hits defeat the 120-HP Large Slime');
 });
 
 test('Mercury enhancement costs three once, keeps base sword damage, survives death, and resets on a new run', () => {
@@ -3182,7 +3240,7 @@ test('Mercury enhancement costs three once, keeps base sword damage, survives de
 
 test('Axolotl sale is atomic with a full bag, and a freed slot receives exactly one Gold Coin', () => {
   const { game, elements } = createGame();
-  game.addItem('stone', 891); // nine full stacks
+  game.addItem('stone', 1881); // nineteen full stacks
   game.addItem('axolotl', 2);
   game.openStation('trader');
   assert.equal(game.sellAxolotl(), false);
@@ -3204,7 +3262,7 @@ test('all new raw resources and creatures can be collected and stored without a 
     assert.equal(game.withdrawFromStorage(item, 2), 2);
     assert.equal(game.countItem(item), 3);
   }
-  assert.deepEqual(Object.keys(game.melter).sort(), ['bauxite', 'coal', 'copper', 'iron', 'selectedOre'].sort());
+  assert.deepEqual(Object.keys(game.melter).sort(), ['bauxite', 'coal', 'copper', 'iron', 'silver', 'titanium', 'selectedOre'].sort());
 });
 
 test('a real version-1 browser save is detected and migrated without losing any Stage 5 progress', () => {
@@ -3227,10 +3285,10 @@ test('a real version-1 browser save is detected and migrated without losing any 
   assert.equal(game.golems[0].hp, 142); assert.equal(game.golems[0].disabled, 2);
   const exit = 36 * 64 + 42;
   const migrated = JSON.parse(game.createSaveText());
-  assert.equal(migrated.version, 9);
+  assert.equal(migrated.version, 14);
   for (const field of ['tiles', 'originalTiles']) {
-    const expected = legacy.areas.stage5[field].slice(); expected[exit] = game.STAIRS_DOWN;
-    assert.deepEqual(migrated.areas.stage5[field], expected, `only the new staircase changes ${field}`);
+    const expected = legacy.areas.stage5[field].slice(); expected[exit] = game.STONE;
+    assertLegacyFormationOnly(game, 'stage5', expected, migrated.areas.stage5[field]);
   }
   elements.resume.click();
   moveToStairs(game, step, game.level.stairsDown);
@@ -3242,7 +3300,7 @@ test('current saves preserve the secret entrance, Axolotls, Mercury upgrade and 
   const first = createGame();
   const { game } = first;
   game.state.tools.pickaxe = game.state.tools.sword = 4;
-  game.addItem('mercury', 3); assert.equal(game.upgradeMercurySword(), true);
+  game.addItem('mercury', 3); game.openStation('forge'); assert.equal(game.upgradeMercurySword(), true); game.closeStation();
   game.addItem('axolotl', 2); game.storage.iridium = 7;
   game.enterLevel('stage6'); suppressNewEnemySpawns(game.level);
   const tropical = game.makeSlime(game.player.x + 24, game.player.y, false, false, true);
@@ -3285,7 +3343,7 @@ test('damaged new-variant saves fail atomically without changing current progres
   const before = comparableSave(game), cases = [];
   const missingFlag = structuredClone(before); delete missingFlag.enemies.slimes[0].provoked; cases.push(missingFlag);
   const impossible = structuredClone(before); impossible.enemies.slimes[0].large = true; cases.push(impossible);
-  const noUpgradeFlag = structuredClone(before); delete noUpgradeFlag.state.mercurySword; cases.push(noUpgradeFlag);
+  const noUpgradeFlag = structuredClone(before); delete noUpgradeFlag.equipment.sword.mercury; cases.push(noUpgradeFlag);
   for (const invalid of cases) {
     invalid.savedAt = new Date().toISOString();
     assert.throws(() => game.loadSaveText(JSON.stringify(invalid)));
@@ -3352,7 +3410,7 @@ test('Mercury Golems deactivate after ten tiles of actual movement, then reactiv
 
 test('new cave lanterns and ferns sit on open terrain rather than inside rocks', () => {
   const { game } = createGame();
-  for (const id of ['stage6', 'stage7', 'stage8', 'stage9', 'stage11', 'stage12', 'stage13', 'special']) {
+  for (const id of ['stage6', 'stage7', 'stage8', 'stage9', 'stage11', 'stage12', 'stage13', 'stage14', 'special']) {
     game.enterLevel(id);
     for (const decor of game.level.decor) {
       const tx = Math.floor(decor.x / 32), ty = Math.floor(decor.y / 32);
@@ -3362,115 +3420,57 @@ test('new cave lanterns and ferns sit on open terrain rather than inside rocks',
 });
 
 // Elevator update, adaptive Golem armour and loot, and the redesigned oasis.
-test('elevator entrances sit beside every ordinary staircase and never in the secret cave', () => {
-  const { game } = createGame();
-  for (const id of ['home', 'stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6', 'stage7', 'stage8', 'stage9', 'stage10', 'stage11', 'stage12', 'stage13', 'special']) {
-    if (id !== 'home') game.enterLevel(id);
-    const area = game.level;
-    const stairs = id === 'special' ? [] : [area.stairsUp, area.stairsDown].filter(Boolean);
-    assert.equal(area.elevators.length, stairs.length, `${id} must have a lift at each staircase`);
-    const reachable = reachableWalkableTiles(game, area);
-    for (const stair of stairs) {
-      const adjacent = area.elevators.filter((lift) => Math.abs(lift.tx - stair.tx) + Math.abs(lift.ty - stair.ty) === 1);
-      assert.equal(adjacent.length, 1, `${id} needs one lift right next to the staircase`);
-      const lift = adjacent[0];
-      assert.equal(game.isSolid(lift.tx, lift.ty), false);
-      assert.ok(reachable.has(`${lift.tx},${lift.ty}`), `${id} lift must be accessible`);
-    }
-    if (id === 'stage7') {
-      assert.ok(area.elevators.every((lift) => Math.abs(lift.tx - area.secretTile.tx) +
-        Math.abs(lift.ty - area.secretTile.ty) > 1), 'the hidden seam is not a lift stop');
-    }
+test('every area has one reachable elevator beside its arrival staircase', () => {
+  const {game:g}=createGame();
+  for (const id of ['home','stage1','stage2','stage3','stage4','stage5','stage6','stage7','stage8','stage9','stage10','stage11','stage12','stage13','stage14','special']) {
+    if (id !== 'home') g.enterLevel(id);
+    const area=g.level, stair=id==='home' ? area.stairsDown : area.stairsUp;
+    assert.equal(area.elevators.length,1,id);
+    const lift=area.elevators[0];
+    assert.equal(Math.abs(lift.tx-stair.tx)+Math.abs(lift.ty-stair.ty),1,`${id}: beside arrival`);
+    assert.equal(g.isSolid(lift.tx,lift.ty),false,`${id}: open floor`);
+    assert.ok(reachableWalkableTiles(g,area).has(`${lift.tx},${lift.ty}`),`${id}: reachable lift`);
+    if(id!=='home' && area.stairsDown) assert.ok(Math.abs(lift.tx-area.stairsDown.tx)+Math.abs(lift.ty-area.stairsDown.ty)>1,
+      `${id}: no exit-side elevator`);
   }
 });
 
-test('elevator stays offline until reactivated on Stage 7, then travels only to visited normal floors', () => {
-  const { game, elements, listeners } = createGame();
-  let lift = game.level.elevators[0];
-  game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true);
-  assert.equal(game.state.mode, 'station');
-  assert.match(elements['elevator-status'].textContent, /Stage 7/);
-  assert.equal(elements['elevator-floors'].children.length, 14);
-  assert.ok(elements['elevator-floors'].children.every((button) => button.disabled));
-  assert.equal(game.activateElevator(), false);
-  assert.equal(game.travelByElevator('stage7'), false);
-  game.closeStation();
-
-  game.enterLevel('stage7');
-  lift = game.level.elevators[0];
-  game.player.x = lift.x; game.player.y = lift.y;
-  game.camera.x = lift.x; game.camera.y = lift.y;
-  // The actual desktop/touch canvas target opens the lift, not a sword swing.
-  elements.game.dispatch('pointerdown', { clientX: 640, clientY: 400, pointerType: 'mouse' });
-  assert.equal(game.state.openStation, 'elevator');
-  assert.equal(elements['elevator-activate'].classList.contains('is-hidden'), false);
-  assert.equal(elements['elevator-activate'].disabled, false);
-  elements['elevator-activate'].click();
-  assert.equal(game.state.elevatorUnlocked, true);
-  assert.equal(elements['elevator-floors'].children[0].disabled, false, 'Home was visited');
-  assert.equal(elements['elevator-floors'].children[1].disabled, true, 'unvisited Stage 1 remains locked');
-  assert.equal(elements['elevator-floors'].children[7].disabled, true, 'current floor is not a destination');
-  assert.equal(game.travelByElevator('special'), false);
-  elements['elevator-floors'].children[0].click();
-  assert.equal(game.level.id, 'home');
-  assert.equal(game.state.mode, 'playing');
-  assert.equal(game.player.x, game.level.elevators[0].x);
-  assert.equal(game.player.y, game.level.elevators[0].y);
-
-  // The keyboard shortcut also opens a nearby lift; distant lifts do not.
-  listeners.keydown[0]({ code: 'KeyF', target: { tagName: 'BODY' }, preventDefault: noop });
-  assert.equal(game.state.openStation, 'elevator');
-  assert.equal(elements['elevator-floors'].children[7].disabled, false);
+test('Home elevator unlocks after visiting Stage 7 and reaches only visited floors', () => {
+  const {game:g,elements,listeners}=createGame();
+  let lift=g.level.elevators[0]; g.player.x=lift.x;g.player.y=lift.y;g.camera.x=lift.x;g.camera.y=lift.y;
+  elements.game.dispatch('pointerdown',{clientX:640,clientY:400,pointerType:'mouse'});
+  assert.equal(g.state.openStation,'elevator'); assert.match(elements['elevator-status'].textContent,/Stage 7/);
+  assert.equal(g.activateElevator(),false); assert.equal(g.travelByElevator('stage7'),false);g.closeStation();
+  g.enterLevel('stage7');assert.equal(g.level.elevators.length,1);g.enterLevel('home');
+  lift=g.level.elevators[0];g.player.x=lift.x;g.player.y=lift.y;
+  listeners.keydown[0]({code:'KeyF',target:{tagName:'BODY'},preventDefault:noop});
+  assert.equal(g.state.openStation,'elevator'); assert.equal(elements['elevator-activate'].disabled,false);
+  elements['elevator-activate'].click(); assert.equal(g.state.elevatorUnlocked,true);
+  assert.equal(elements['elevator-floors'].children[1].disabled,true);
+  assert.equal(elements['elevator-floors'].children[7].disabled,false);
+  assert.equal(g.travelByElevator('special'),false);
   elements['elevator-floors'].children[7].click();
-  assert.equal(game.level.id, 'stage7');
-  assert.equal(game.player.x, game.level.elevators[0].x);
-  game.player.x += 6 * 32;
-  listeners.keydown[0]({ code: 'KeyF', target: { tagName: 'BODY' }, preventDefault: noop });
-  assert.equal(game.state.mode, 'playing');
+  assert.equal(g.level.id,'stage7'); assert.equal(g.level.elevators.length,1);
+  lift=g.level.elevators[0];assert.equal(g.player.x,lift.x);assert.equal(g.player.y,lift.y);
+  listeners.keydown[0]({code:'KeyF',target:{tagName:'BODY'},preventDefault:noop});
+  assert.equal(g.state.openStation,'elevator','the arrival lift works in both directions');
+  assert.equal(g.travelByElevator('home'),true);assert.equal(g.level.id,'home');
 });
 
-test('elevator trips use normal terrain resets and preserve inventory, unlock and save state', () => {
-  const first = createGame();
-  const { game, elements, step } = first;
-  game.enterLevel('stage7');
-  let lift = game.level.elevators[0];
-  game.player.x = lift.x; game.player.y = lift.y;
-  game.useElevator(lift); assert.equal(game.activateElevator(), true); game.closeStation();
-  game.enterLevel('stage6');
-  const area = game.level;
-  const rock = area.tiles.findIndex((tile) => tile === game.QUARTZ);
-  assert.ok(rock > 0); area.tiles[rock] = game.FLOOR;
-  game.addItem('gold', 8); game.storage.iridium = 12;
-  lift = area.elevators[1]; game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true);
-  assert.equal(game.travelByElevator('home'), true);
-  lift = game.level.elevators[0]; game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true);
-  assert.equal(game.travelByElevator('stage6'), true);
-  assert.equal(area.tiles[rock], game.QUARTZ, 'lift re-entry restores original terrain');
-  assert.equal(game.countItem('gold'), 8); assert.equal(game.storage.iridium, 12);
-  suppressNewEnemySpawns(area);
-  step(25);
-  assert.equal(game.level.id, 'stage6', 'landing beside the lift must not retrigger stairs');
-
-  const saved = JSON.parse(game.createSaveText());
-  assert.equal(saved.version, 9); assert.equal(saved.state.elevatorUnlocked, true);
-  const restored = createGame({ autoStart: false });
-  restored.game.loadSaveText(JSON.stringify(saved));
-  assert.equal(restored.game.state.elevatorUnlocked, true);
-  assert.equal(restored.game.level.id, 'stage6');
-  restored.elements.resume.click();
-  lift = restored.game.level.elevators[0];
-  restored.game.player.x = lift.x; restored.game.player.y = lift.y;
-  assert.equal(restored.game.useElevator(lift), true);
-  assert.equal(restored.elements['elevator-floors'].children[0].disabled, false);
-  assert.equal(restored.elements['elevator-floors'].children[1].disabled, true, 'never-visited floor remains locked after load');
-  assert.equal(restored.elements['elevator-floors'].children[7].disabled, false);
-  restored.game.closeStation(); restored.game.respawnAtBase();
-  assert.equal(restored.game.state.elevatorUnlocked, true, 'death keeps power restored');
-  restored.game.start();
-  assert.equal(restored.game.state.elevatorUnlocked, false, 'a new run resets power and visits');
+test('the Home elevator resets destination terrain and preserves inventory, unlock and saves', () => {
+  const run=createGame(),g=run.game;g.enterLevel('stage7');g.enterLevel('stage6');
+  const area=g.level,rock=area.tiles.findIndex(t=>t===g.QUARTZ);assert.ok(rock>0);area.tiles[rock]=g.FLOOR;
+  g.addItem('gold',8);g.storage.iridium=12;g.enterLevel('home');g.openStation('elevator');
+  assert.equal(g.activateElevator(),true);assert.equal(g.travelByElevator('stage6'),true);
+  assert.equal(area.tiles[rock],g.QUARTZ);assert.equal(g.countItem('gold'),8);assert.equal(g.storage.iridium,12);
+  suppressNewEnemySpawns(area);run.step(25);assert.equal(g.level.id,'stage6');
+  const text=g.createSaveText(),saved=JSON.parse(text);assert.equal(saved.version,14);assert.equal(saved.state.elevatorUnlocked,true);
+  const next=createGame({autoStart:false});next.game.loadSaveText(text);assert.equal(next.game.level.id,'stage6');
+  next.elements.resume.click();next.game.enterLevel('home');next.game.openStation('elevator');
+  assert.equal(next.elements['elevator-floors'].children[1].disabled,true);
+  assert.equal(next.elements['elevator-floors'].children[7].disabled,false);
+  next.game.closeStation();next.game.respawnAtBase();assert.equal(next.game.state.elevatorUnlocked,true);
+  next.game.start();assert.equal(next.game.state.elevatorUnlocked,false);
 });
 
 test('v2 oasis saves keep current tiles and loot, then adopt the open layout safely on re-entry', () => {
@@ -3492,7 +3492,7 @@ test('v2 oasis saves keep current tiles and loot, then adopt the open layout saf
   assert.notDeepEqual(Array.from(game.level.originalTiles), legacy.areas.stage6.originalTiles);
   const newLayout = Array.from(game.level.originalTiles);
   const pickupsBefore = Array.from(game.level.pickups, (p) => `${p.item}:${p.count}`).sort();
-  assert.equal(game.level.elevators.length, 2);
+  assert.equal(game.level.elevators.length, 1);
 
   // Saving before leaving must keep the old occupied map AND the new baseline.
   const intermediate = game.createSaveText(), next = createGame({ autoStart: false });
@@ -3548,14 +3548,16 @@ test('current saves persist Golem maximum HP and legacy Golems keep their relati
   const saved = JSON.parse(current.game.createSaveText());
   assert.equal(saved.enemies.golems[0].maxHp, 230);
   // Changing the current sword after spawning must not recalculate a live Golem.
-  saved.state.tools.sword = 1; saved.state.mercurySword = false;
+  saved.equipment.sword = current.game.makeTool('stone', 'sword');
   const restored = createGame({ autoStart: false }); restored.game.loadSaveText(JSON.stringify(saved));
   assert.equal(restored.game.golems[0].hp, 41);
   assert.equal(restored.game.golems[0].maxHp, 230);
   assert.equal(restored.game.golems[0].speed, 60);
 
   const legacy = structuredClone(saved);
-  legacy.version = 2; delete legacy.state.elevatorUnlocked; delete legacy.enemies.golems[0].maxHp;
+  legacy.version = 2; legacy.state.tools = { pickaxe: 1, sword: 1 }; legacy.state.mercurySword = false;
+  legacy.inventory = legacy.inventory.slice(0, 10); delete legacy.equipment;
+  delete legacy.state.elevatorUnlocked; delete legacy.enemies.golems[0].maxHp;
   // A genuine v2 Home has the original 19×13 layout, not the expanded v4 map.
   legacy.areas.home = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-elevator-v2.json'), 'utf8')).areas.home;
   const migrated = createGame({ autoStart: false }); migrated.game.loadSaveText(JSON.stringify(legacy));
@@ -3597,7 +3599,7 @@ test('Golem loot is guaranteed, Titanium has a strict 1% threshold, and Mercury 
 
 test('Golem drops survive a full bag, portable save and cave re-entry without duplication', () => {
   const { game, math, step } = createGame();
-  game.addItem('stone', 990);
+  game.addItem('stone', 1980);
   game.enterLevel('stage5'); suppressNewEnemySpawns(game.level);
   game.player.x = 10.5 * 32; game.player.y = 10.5 * 32;
   const enemy = game.makeGolem(game.player.x + 32, game.player.y);
@@ -3605,7 +3607,7 @@ test('Golem drops survive a full bag, portable save and cave re-entry without du
   math.random = () => 0.5;
   game.state.cooldown = 0; game.swing(); step(30);
   assert.equal(game.pickups.filter((p) => p.source === 'golem').length, 2);
-  assert.equal(game.countItem('stone'), 990); assert.equal(game.countItem('bauxite'), 0);
+  assert.equal(game.countItem('stone'), 1980); assert.equal(game.countItem('bauxite'), 0);
   const text = game.createSaveText(), loaded = createGame({ autoStart: false });
   loaded.game.loadSaveText(text);
   assert.equal(loaded.game.pickups.filter((p) => p.source === 'golem').length, 2);
@@ -3615,7 +3617,7 @@ test('Golem drops survive a full bag, portable save and cave re-entry without du
   for (const pickup of [...loaded.game.pickups.filter((p) => p.source === 'golem')]) {
     loaded.game.player.x = pickup.x; loaded.game.player.y = pickup.y; loaded.step(30);
   }
-  assert.equal(loaded.game.countItem('stone'), 794);
+  assert.equal(loaded.game.countItem('stone'), 1784);
   assert.equal(loaded.game.countItem('bauxite'), 3);
   assert.equal(loaded.game.pickups.filter((p) => p.source === 'golem').length, 0);
 });
@@ -3710,54 +3712,39 @@ test('malformed v3 lift and armour data fails atomically', () => {
   }
 });
 
-test('an activated elevator visits every previously visited normal floor but never the special cave', () => {
-  const { game, elements } = createGame();
-  const ids = ['home', 'stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6', 'stage7', 'stage8', 'stage9', 'stage10', 'stage11', 'stage12', 'stage13'];
-  for (const id of [...ids.slice(1), 'special', 'stage7']) game.enterLevel(id);
-  let lift = game.level.elevators[0]; game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true); assert.equal(game.activateElevator(), true);
-  assert.equal(elements['elevator-floors'].children.length, ids.length);
-  assert.ok(elements['elevator-floors'].children.every((button) => !/special|secret/i.test(button.attributes['aria-label'])));
-  assert.equal(game.travelByElevator('special'), false);
-  game.closeStation();
-  for (let i = 0; i < ids.length; i++) {
-    const entries = game.level.elevators;
-    lift = entries[i % entries.length]; game.player.x = lift.x; game.player.y = lift.y;
-    assert.equal(game.useElevator(lift), true);
-    assert.equal(elements['elevator-floors'].children[i].disabled, false, `${ids[i]} was visited`);
-    elements['elevator-floors'].children[i].click();
-    assert.equal(game.level.id, ids[i]);
-    assert.equal(game.state.mode, 'playing');
+test('the elevator network travels both ways between every visited normal floor', () => {
+  const {game:g,elements}=createGame();const ids=['stage1','stage2','stage3','stage4','stage5','stage6','stage7','stage8','stage9','stage10','stage11','stage12','stage13'];
+  for(const id of [...ids,'special'])g.enterLevel(id);g.enterLevel('home');g.openStation('elevator');
+  assert.equal(g.activateElevator(),true);assert.equal(g.travelByElevator('special'),false);g.closeStation();
+  for(const id of ids){
+    g.enterLevel('home');g.openStation('elevator');assert.equal(g.travelByElevator(id),true,id);
+    assert.equal(g.level.id,id);assert.equal(g.level.elevators.length,1);
+    assert.equal(g.player.x,g.level.elevators[0].x);assert.equal(g.player.y,g.level.elevators[0].y);
+    assert.equal(g.useElevator(g.level.elevators[0]),true);
+    assert.equal(g.travelByElevator('home'),true,`${id}: return to Home`);
+    assert.equal(g.level.id,'home');assert.equal(g.player.x,g.level.elevators[0].x);
   }
+  g.openStation('elevator');
+  assert.ok(elements['elevator-floors'].children.every(b=>!/special|secret/i.test(b.attributes['aria-label'])));
 });
 
-test('a faraway elevator does not steal an ordinary left-click swing', () => {
-  const { game, elements } = createGame();
-  game.enterLevel('stage6'); suppressNewEnemySpawns(game.level);
-  const lift = game.level.elevators[0];
-  game.player.x = lift.x + 8 * 32; game.player.y = lift.y;
-  game.camera.x = game.player.x; game.camera.y = game.player.y;
-  game.state.cooldown = 0; game.selectTool('sword');
-  const x = lift.x - game.camera.x + 1280 / 2, y = lift.y - game.camera.y + 800 / 2;
-  elements.game.dispatch('pointerdown', { clientX: x, clientY: y, pointerType: 'mouse' });
-  assert.equal(game.state.mode, 'playing');
-  assert.ok(game.state.cooldown > 0, 'left click still swings when the lift is out of reach');
+test('a distant Home elevator does not steal an ordinary left-click swing', () => {
+  const {game:g,elements}=createGame();const lift=g.level.elevators[0];
+  g.player.x=lift.x+8*32;g.player.y=lift.y;g.camera.x=g.player.x;g.camera.y=g.player.y;
+  g.state.cooldown=0;g.selectTool('sword');
+  elements.game.dispatch('pointerdown',{clientX:lift.x-g.camera.x+640,clientY:400,pointerType:'mouse'});
+  assert.equal(g.state.mode,'playing');assert.ok(g.state.cooldown>0);
 });
 
-test('randomized cave generation always leaves both staircase lifts usable', () => {
-  const { game, math } = createGame();
-  let seed = 431723;
-  math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  for (let run = 0; run < 12; run++) for (const build of [game.buildStage1, game.buildStage2,
-    game.buildStage3, game.buildStage4, game.buildStage5, game.buildStage6, game.buildStage7, game.buildStage8, game.buildStage9, game.buildStage10, game.buildStage11, game.buildStage12, game.buildStage13]) {
-    const area = build(), stairs = [area.stairsUp, area.stairsDown].filter(Boolean);
-    assert.equal(area.elevators.length, stairs.length, `${area.id}, run ${run}`);
-    const reachable = reachableWalkableTiles(game, area);
-    for (const lift of area.elevators) {
-      assert.ok(reachable.has(`${lift.tx},${lift.ty}`), `${area.id} lift must remain reachable`);
-      assert.ok(!game.TILES[area.originalTiles[lift.ty * area.w + lift.tx]].solid);
-      assert.ok(!area.originalStalagmites.has(`${lift.tx},${lift.ty}`));
-    }
+test('randomized floors have an arrival lift and each covered exit remains reachable', () => {
+  const {game:g,math}=createGame();let seed=431723;
+  math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  for(let run=0;run<12;run++)for(const build of [g.buildStage1,g.buildStage2,g.buildStage3,g.buildStage4,g.buildStage5,g.buildStage6,g.buildStage7,g.buildStage8,g.buildStage9,g.buildStage10,g.buildStage11,g.buildStage12,g.buildStage13]){
+    const area=build();assert.equal(area.elevators.length,1,area.id);
+    const lift=area.elevators[0],stair=area.stairsUp;
+    assert.equal(Math.abs(lift.tx-stair.tx)+Math.abs(lift.ty-stair.ty),1,area.id);
+    assert.ok(reachableWalkableTiles(g,area).has(`${lift.tx},${lift.ty}`),area.id);
+    if(area.stairsDown){assert.ok(g.TILES[area.tiles[area.stairsDown.ty*area.w+area.stairsDown.tx]].solid);assertExitReachable(g,area);}
   }
 });
 
@@ -3796,7 +3783,7 @@ test('Stage 8 is a winding, grave-lined route with its own stairs and requested 
   game.enterLevel('stage7'); suppressNewEnemySpawns(game.level);
   const spiral = game.level, exit = spiral.stairsDown, seam = spiral.secretTile;
   assert.deepEqual({ tx: exit.tx, ty: exit.ty }, { tx: 40, ty: 36 });
-  assert.ok(reachableWalkableTiles(game, spiral).has(`${exit.tx},${exit.ty}`));
+  assertExitReachable(game, spiral);
   assert.equal(spiral.downTarget, 'stage8');
   assert.equal(game.getTile(seam.tx, seam.ty), game.TITANIUM);
   moveToStairs(game, step, exit);
@@ -3807,7 +3794,7 @@ test('Stage 8 is a winding, grave-lined route with its own stairs and requested 
   assert.equal(game.level.upTarget, 'stage7');
   const area = game.level, reachable = reachableWalkableTiles(game, area);
   assert.ok(area.graves.length >= 12);
-  assert.ok(reachable.has('61,42'), 'the winding path reaches its far end');
+  assertExitReachable(game, area);
   assert.ok(reachable.size < area.w * area.h / 2, 'walls separate the winding turns');
   for (const grave of area.graves) {
     assert.equal(game.isSolid(grave.tx, grave.ty), false);
@@ -4046,7 +4033,7 @@ test('all nine raw gems polish and sell through the actual station buttons', () 
 
 test('gem polishing and sales are atomic in full bags and survive storage and death', () => {
   const first = createGame(), game = first.game;
-  game.addItem('stone', 891); game.addItem('ruby', 2); game.openStation('polisher');
+  game.addItem('stone', 1881); game.addItem('ruby', 2); game.openStation('polisher');
   assert.equal(game.polishGem('ruby'), false);
   assert.equal(game.countItem('ruby'), 2); assert.equal(game.countItem('polishedRuby'), 0);
   game.removeItem('ruby', 1);
@@ -4056,7 +4043,7 @@ test('gem polishing and sales are atomic in full bags and survive storage and de
   assert.equal(game.sellPolishedGem('ruby'), true, 'selling the last polished gem frees a slot');
   assert.equal(game.countItem('goldCoin'), 1);
   const second = createGame(), g = second.game;
-  g.addItem('stone', 891); g.addItem('polishedQuartz', 2); g.openStation('trader');
+  g.addItem('stone', 1881); g.addItem('polishedQuartz', 2); g.openStation('trader');
   assert.equal(g.sellPolishedGem('quartz'), false);
   assert.equal(g.countItem('polishedQuartz'), 2); assert.equal(g.countItem('goldCoin'), 0);
   g.removeItem('polishedQuartz', 1);
@@ -4081,15 +4068,15 @@ test('genuine version-3 Stage 7 saves gain the new exit without losing the revea
   assert.equal(game.state.tools.sword, 4);
   assert.equal(game.golems[0].hp, old.enemies.golems[0].hp * 2);
   assert.equal(game.getTile(37, 36), game.STAIRS_DOWN);
-  assert.equal(game.getTile(40, 36), game.STAIRS_DOWN);
+  assert.equal(game.getTile(40, 36), game.STONE);
   const now = JSON.parse(game.createSaveText());
-  assert.equal(now.version, 9);
+  assert.equal(now.version, 14);
   for (const field of ['tiles', 'originalTiles']) {
-    const expected = old.areas.stage7[field].slice(); expected[36 * 72 + 40] = game.STAIRS_DOWN;
-    assert.deepEqual(now.areas.stage7[field], expected, `only the new stair changes ${field}`);
+    const expected = old.areas.stage7[field].slice(); expected[36 * 72 + 40] = game.STONE;
+    assertLegacyFormationOnly(game, 'stage7', expected, now.areas.stage7[field]);
   }
   assert.deepEqual(now.areas.stage7.damage, old.areas.stage7.damage);
-  assert.deepEqual(now.inventory, old.inventory);
+  assert.deepEqual(now.inventory, [...old.inventory, ...Array(10).fill(null)]);
   assert.equal(slot.getItem(game.saveKey), text, 'migration never overwrites the original browser save');
   elements.resume.click(); moveToStairs(game, step, game.level.secretTile);
   assert.equal(game.level.id, 'special');
@@ -4125,8 +4112,8 @@ test('genuine old Home saves expand without moving players or losing ground pick
 test('current saves round-trip active haunted enemy attacks, gems, timers and elevator unlock', () => {
   const first = createGame(), { game } = first;
   game.enterLevel('stage7');
-  let lift = game.level.elevators[0]; game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true); assert.equal(game.activateElevator(), true); game.closeStation();
+  let lift = openHomeElevator(game);
+  assert.equal(game.activateElevator(), true); game.closeStation();
   game.enterLevel('stage8'); suppressNewEnemySpawns(game.level);
   const ghost = game.makeGhost(12.5 * 32, 10.5 * 32);
   ghost.hp = 105; ghost.dashRemaining = 48; ghost.dashX = 1; ghost.dashY = 0; ghost.dashCooldown = 6.5;
@@ -4145,11 +4132,9 @@ test('current saves round-trip active haunted enemy attacks, gems, timers and el
   assert.equal(loaded.game.storage.polishedQuartz, 8);
   assert.equal(loaded.game.state.elevatorUnlocked, true);
   loaded.elements.resume.click();
-  lift = loaded.game.level.elevators[0]; loaded.game.player.x = lift.x; loaded.game.player.y = lift.y;
-  assert.equal(loaded.game.useElevator(lift), true);
+  lift = openHomeElevator(loaded.game);
   assert.equal(loaded.game.travelByElevator('stage7'), true);
-  lift = loaded.game.level.elevators[0]; loaded.game.player.x = lift.x; loaded.game.player.y = lift.y;
-  assert.equal(loaded.game.useElevator(lift), true);
+  lift = openHomeElevator(loaded.game);
   assert.equal(loaded.game.travelByElevator('stage8'), true, 'visited Stage 8 remains a lift destination');
 });
 
@@ -4217,29 +4202,28 @@ test('a saved Ghost dash and grave dig finish normally after loading', () => {
 test('Stage 8 stairs lead to Pitch-Black Depths and back, with the requested banner and visited lift', () => {
   const { game, elements, step } = createGame();
   game.enterLevel('stage7');
-  let lift = game.level.elevators[0]; game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true); assert.equal(game.activateElevator(), true);
+  let lift = openHomeElevator(game);
+  assert.equal(game.activateElevator(), true);
   assert.equal(elements['elevator-floors'].children[9].disabled, true, 'Stage 9 is locked until visited');
   game.closeStation(); game.enterLevel('stage8'); suppressNewEnemySpawns(game.level);
   const haunted = game.level, exit = haunted.stairsDown;
   assert.deepEqual({ tx: exit.tx, ty: exit.ty }, { tx: 61, ty: 42 });
   assert.equal(haunted.downTarget, 'stage9');
-  assert.ok(reachableWalkableTiles(game, haunted).has('61,42'));
+  assertExitReachable(game, haunted);
   moveToStairs(game, step, exit);
   assert.equal(game.level.id, 'stage9');
   assert.equal(game.level.upTarget, 'stage8');
   assert.equal(elements['stage-name'].textContent, 'Pitch-Black Depths');
   assert.equal(elements['area-kicker'].textContent, 'Stage 09');
   assert.equal(elements['area-subtitle'].textContent, 'Its eerie in the darkness of this cave');
-  assert.equal(game.level.elevators.length, 2);
+  assert.equal(game.level.elevators.length, 1);
   const depth = game.level;
   suppressNewEnemySpawns(depth);
   moveToStairs(game, step, depth.stairsUp);
   assert.equal(game.level, haunted);
   assert.equal(Math.floor(game.player.x / 32), exit.tx);
   assert.equal(Math.floor(game.player.y / 32), exit.ty - 1);
-  lift = game.level.elevators[0]; game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true);
+  lift = openHomeElevator(game);
   assert.equal(elements['elevator-floors'].children[9].disabled, false, 'visited Stage 9 is a destination');
   elements['elevator-floors'].children[9].click();
   assert.equal(game.level, depth);
@@ -4262,7 +4246,7 @@ test('randomized Depths have reachable Ruby, Sapphire and Darkstone, no Stone, a
     assert.ok(area.graves.length >= 15);
     assert.ok(reachable.has('62,44'), 'the far end of the cave remains reachable');
     for (const grave of area.graves) assert.ok(reachable.has(`${grave.tx},${grave.ty}`));
-    assert.ok(reachable.has(`${area.elevators[0].tx},${area.elevators[0].ty}`));
+    assertExitReachable(game, area);
   }
 });
 
@@ -4293,7 +4277,7 @@ test('Sapphire and Darkstone mine with mouse and Space, collect, store and reset
 
 test('Sapphire polishing and sale remain atomic with full bags and obey storage/death rules', () => {
   const { game } = createGame();
-  game.addItem('stone', 891); game.addItem('sapphire', 2);
+  game.addItem('stone', 1881); game.addItem('sapphire', 2);
   assert.equal(game.polishGem('sapphire'), false, 'a full bag cannot consume a gem without room for its result');
   assert.equal(game.countItem('sapphire'), 2); assert.equal(game.countItem('polishedSapphire'), 0);
   game.removeItem('sapphire', 1);
@@ -4448,8 +4432,8 @@ test('only actual damage restarts healing; invulnerable hits do not, and pauses 
 
 test('current saves round-trip active skeletons, bones, healing, loot and timers', () => {
   const { game } = createGame(); game.enterLevel('stage7');
-  let lift = game.level.elevators[0]; game.player.x = lift.x; game.player.y = lift.y;
-  assert.equal(game.useElevator(lift), true); assert.equal(game.activateElevator(), true); game.closeStation();
+  let lift = openHomeElevator(game);
+  assert.equal(game.activateElevator(), true); game.closeStation();
   game.enterLevel('stage9'); suppressNewEnemySpawns(game.level);
   const g0 = game.level.graves[0], g1 = game.level.graves[1];
   const hidden = game.makeInfectedSkeleton(g0.x, g0.y, 0);
@@ -4462,7 +4446,7 @@ test('current saves round-trip active skeletons, bones, healing, loot and timers
   game.storage.polishedSapphire = 7; game.state.hp = 63; game.state.healDelay = 2.35;
   game.state.infectedSkeletonsSlain = 5; game.level.infectedSkeletonTimer = 4.2;
   const expected = comparableSave(game);
-  assert.equal(expected.version, 9);
+  assert.equal(expected.version, 14);
   const restored = createGame({ autoStart: false });
   restored.game.loadSaveText(JSON.stringify({ ...expected, savedAt: new Date().toISOString() }));
   assert.deepEqual(comparableSave(restored.game), expected);
@@ -4472,11 +4456,9 @@ test('current saves round-trip active skeletons, bones, healing, loot and timers
   assert.equal(restored.game.state.healDelay, 2.35);
   assert.equal(restored.game.state.infectedSkeletonsSlain, 5);
   restored.elements.resume.click();
-  lift = restored.game.level.elevators[0]; restored.game.player.x = lift.x; restored.game.player.y = lift.y;
-  assert.equal(restored.game.useElevator(lift), true);
+  lift = openHomeElevator(restored.game);
   assert.equal(restored.game.travelByElevator('stage7'), true);
-  lift = restored.game.level.elevators[0]; restored.game.player.x = lift.x; restored.game.player.y = lift.y;
-  assert.equal(restored.game.useElevator(lift), true);
+  lift = openHomeElevator(restored.game);
   assert.equal(restored.game.travelByElevator('stage9'), true);
 });
 
@@ -4504,14 +4486,15 @@ test('a genuine v4 Haunted Descent save gains both Stage 9 stairs without losing
   assert.equal(game.countItem('ruby'), 4); assert.equal(game.countItem('polishedRuby'), 2);
   assert.equal(game.storage.polishedQuartz, 8);
   for (const item of ['sapphire', 'darkstone', 'polishedSapphire']) assert.equal(game.storage[item], 0);
-  const now = JSON.parse(game.createSaveText()); assert.equal(now.version, 9);
+  const now = JSON.parse(game.createSaveText()); assert.equal(now.version, 14);
   for (const field of ['tiles', 'originalTiles']) {
-    const expected = old.areas.stage8[field].slice(); expected[42 * 70 + 61] = game.STAIRS_DOWN;
-    assert.deepEqual(now.areas.stage8[field], expected, `only the new stair changes ${field}`);
+    const expected = old.areas.stage8[field].slice(); expected[42 * 70 + 61] = game.STONE;
+    assertLegacyFormationOnly(game, 'stage8', expected, now.areas.stage8[field]);
   }
   assert.deepEqual(now.areas.stage8.damage, old.areas.stage8.damage);
-  assert.deepEqual(now.areas.stage7.tiles, old.areas.stage7.tiles, 'revealed secret seam is untouched');
-  assert.deepEqual(now.inventory, old.inventory);
+  assertLegacyFormationOnly(game, 'stage7', old.areas.stage7.tiles, now.areas.stage7.tiles);
+  assert.equal(now.areas.stage7.tiles[36 * 72 + 37], old.areas.stage7.tiles[36 * 72 + 37], 'revealed seam stays open');
+  assert.deepEqual(now.inventory, [...old.inventory, ...Array(10).fill(null)]);
   assert.equal(slot.getItem(game.saveKey), text, 'loading never overwrites the old browser save');
   elements.resume.click(); suppressNewEnemySpawns(game.level);
   moveToStairs(game, step, game.level.stairsDown);
@@ -4628,13 +4611,13 @@ test('all ordinary enemies have double their old health while haunted enemies ar
 
 test('Stage 9 leads to the single circular Stage 10 arena, then back and by visited elevator', () => {
   const { game: g, step, elements } = createGame();
-  g.enterLevel('stage7'); let lift = g.level.elevators[0]; g.player.x = lift.x; g.player.y = lift.y;
-  assert.equal(g.useElevator(lift), true); assert.equal(g.activateElevator(), true);
+  g.enterLevel('stage7'); let lift = openHomeElevator(g);
+  assert.equal(g.activateElevator(), true);
   assert.equal(elements['elevator-floors'].children[10].disabled, true);
   g.closeStation(); g.enterLevel('stage9'); suppressNewEnemySpawns(g.level);
   const depths = g.level, exit = depths.stairsDown;
   assert.deepEqual({ tx: exit.tx, ty: exit.ty }, { tx: 61, ty: 41 });
-  assert.ok(reachableWalkableTiles(g, depths).has('61,41'));
+  assertExitReachable(g, depths);
   moveToStairs(g, step, exit);
   assert.equal(g.level.id, 'stage10'); assert.equal(g.level.name, "Warden's Core");
   assert.equal(elements['area-kicker'].textContent, 'Stage 10');
@@ -4651,8 +4634,8 @@ test('Stage 9 leads to the single circular Stage 10 arena, then back and by visi
   step(100); assert.equal(g.slimes.length + g.moles.length + g.spiders.length + g.golems.length +
     g.ghosts.length + g.graveDiggers.length + g.infectedSkeletons.length + g.prospectors.length, 0);
   moveToStairs(g, step, arena.stairsUp); assert.equal(g.level, depths);
-  lift = g.level.elevators[0]; g.player.x = lift.x; g.player.y = lift.y;
-  assert.equal(g.useElevator(lift), true); assert.equal(elements['elevator-floors'].children[10].disabled, false);
+  lift = openHomeElevator(g);
+  assert.equal(elements['elevator-floors'].children[10].disabled, false);
   elements['elevator-floors'].children[10].click(); assert.equal(g.level, arena);
 });
 
@@ -4674,7 +4657,7 @@ test('the nearby pedestal starts the Warden with F, and a distant pedestal does 
 
 test('Warden takes exactly 100 unenhanced T4 hits, enters all phases and permanently unlocks the Core', () => {
   const { game: g, elements } = wardenArena();
-  g.addItem('stone', 990); // the permanent Core must work even with a full bag
+  g.addItem('stone', 1980); // the permanent Core must work even with a full bag
   const before = JSON.stringify(g.inventory);
   for (let i = 1; i <= 99; i++) {
     hitWarden(g); assert.ok(g.warden, `still alive after ${i} hits`);
@@ -4813,7 +4796,7 @@ test('Black Amethyst is mineable, polishable and sells atomically for two Gold C
   assert.equal(g.countItem('polishedBlackAmethyst'), 1);
   assert.equal(g.sellPolishedGem('blackAmethyst'), true);
   assert.equal(g.countItem('goldCoin'), 2);
-  g.removeItem('goldCoin', 2); g.addItem('polishedBlackAmethyst', 2); g.addItem('stone', 891);
+  g.removeItem('goldCoin', 2); g.addItem('polishedBlackAmethyst', 2); g.addItem('stone', 1881);
   assert.equal(g.sellPolishedGem('blackAmethyst'), false, 'two coins must both fit');
   assert.equal(g.countItem('polishedBlackAmethyst'), 2);
   g.enterLevel('stage9'); g.enterLevel('stage10'); assert.equal(g.getTile(ore.tx, ore.ty), g.BLACK_AMETHYST);
@@ -4850,7 +4833,7 @@ test('v7 saves resume an in-progress Warden warning, attack and arena state', ()
   step(1); assert.equal(boss.action, 'chargeWarning'); step(7);
   g.addItem('blackAmethyst', 3); g.storage.polishedBlackAmethyst = 2;
   const before = comparableSave(g), text = JSON.stringify({ ...before, savedAt: new Date().toISOString() });
-  assert.equal(before.version, 9);
+  assert.equal(before.version, 14);
   const restored = createGame({ autoStart: false }); restored.game.loadSaveText(text);
   assert.deepEqual(comparableSave(restored.game), before);
   assert.equal(restored.game.warden.action, 'chargeWarning');
@@ -4882,13 +4865,13 @@ test('genuine v5 Depths saves gain the Stage 10 stair while preserving haunted e
   const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-warden-depths-v5.json'), 'utf8');
   const old = JSON.parse(text), restored = createGame({ autoStart: false }); restored.game.loadSaveText(text);
   const g = restored.game, now = JSON.parse(g.createSaveText());
-  assert.equal(now.version, 9); assert.equal(g.level.id, 'stage9');
+  assert.equal(now.version, 14); assert.equal(g.level.id, 'stage9');
   for (const field of ['tiles', 'originalTiles']) {
-    const expected = old.areas.stage9[field].slice(); expected[41 * 72 + 61] = g.STAIRS_DOWN;
+    const expected = old.areas.stage9[field].slice(); expected[41 * 72 + 61] = g.DARKSTONE;
     assert.deepEqual(now.areas.stage9[field], expected, `only the new stair changes ${field}`);
   }
   assert.deepEqual(now.areas.stage9.damage, old.areas.stage9.damage);
-  assert.deepEqual(now.inventory, old.inventory); assert.equal(g.state.hp, 67);
+  assert.deepEqual(now.inventory, [...old.inventory, ...Array(10).fill(null)]); assert.equal(g.state.hp, 67);
   assert.equal(g.state.healDelay, 2.35); assert.equal(g.storage.polishedSapphire, 7);
   assert.equal(g.ghosts[0].hp, 105); assert.equal(g.graveDiggers[0].hp, 140);
   assert.equal(g.infectedSkeletons[0].hidden, true); assert.equal(g.infectedSkeletons[1].hp, 140);
@@ -4964,6 +4947,7 @@ test('actual charge, slam, spikes, outbound/returning sword and beam survive v7 
 test('a T4 fighter can dodge telegraphs and defeat all three Warden phases without invulnerability', () => {
   const { game: g, elements, listeners, step } = wardenArena();
   g.state.tools.sword = 4; g.state.mercurySword = false; g.selectTool('sword');
+  g.addItem('titaniumSword', 1); // 100 attacks need a spare 80-use sword
   const held = new Set(), seen = new Set(); let minimumHp = 100, swings = 0;
   const event = (code) => ({ code, target: { tagName: 'BODY' }, preventDefault: noop });
   function move(vx, vy) {
@@ -4990,6 +4974,7 @@ test('a T4 fighter can dodge telegraphs and defeat all three Warden phases witho
     else if (distance < 45) move(-dx / distance, -dy / distance);
     else move(0, 0);
     if (distance < g.BALANCE.swordRange + b.r - 5 && g.state.cooldown <= 0) {
+      if (!g.equipment.sword) equipCrafted(g, 'titaniumSword');
       const oldHp = b.hp;
       g.pointer.inside = true; g.pointer.x = b.x - g.camera.x + 640; g.pointer.y = b.y - g.camera.y + 400;
       elements.game.dispatch('pointerdown', { pointerType: 'mouse', clientX: g.pointer.x, clientY: g.pointer.y });
@@ -5037,7 +5022,7 @@ test('the Warden arena, three Amethyst chambers and Ancient Temple connect in bo
   const { game: g, elements, step } = createGame();
   g.enterLevel('stage10');
   const arena = g.level;
-  assert.equal(arena.tiles[7 * arena.w + 29], g.STAIRS_DOWN);
+  assert.equal(arena.tiles[7 * arena.w + 29], g.DARKSTONE);
   moveToStairs(g, step, arena.stairsDown);
   const cavern = g.level;
   assert.equal(cavern.id, 'stage11'); assert.equal(cavern.name, 'Amethyst Cavern');
@@ -5045,10 +5030,11 @@ test('the Warden arena, three Amethyst chambers and Ancient Temple connect in bo
   assert.equal(elements['area-subtitle'].textContent, 'The shimmering purple crystals line the walls');
   assert.equal(cavern.upTarget, 'stage10'); assert.equal(cavern.downTarget, 'stage12');
   const seen = reachableForRadius(g, cavern, g.BALANCE.playerRadius);
-  for (const point of ['13,13', '39,33', '66,13', '68,13']) assert.ok(seen.has(point), point);
+  for (const point of ['13,13', '39,33', '66,13']) assert.ok(seen.has(point), point);
+  assertExitReachable(g, cavern);
   assert.ok(cavern.decor.filter((d) => d.kind === 'crystal').length >= 9);
   for (const tile of [g.STONE, g.QUARTZ, g.AMETHYST]) assert.ok(cavern.tiles.includes(tile));
-  assert.equal(cavern.elevators.length, 2);
+  assert.equal(cavern.elevators.length, 1);
   moveToStairs(g, step, cavern.stairsDown);
   const temple = g.level;
   assert.equal(temple.id, 'stage12'); assert.equal(temple.name, 'Ancient Temple');
@@ -5056,11 +5042,12 @@ test('the Warden arena, three Amethyst chambers and Ancient Temple connect in bo
   assert.equal(elements['area-subtitle'].textContent, 'This ancient place is strangely deep beneath the surface');
   assert.equal(temple.upTarget, 'stage11'); assert.equal(temple.downTarget, 'stage13');
   const wide = reachableForRadius(g, temple, g.BALANCE.shrineGolemRadius);
-  for (const point of ['22,18', '31,34', '49,33', '67,13', '67,37']) assert.ok(wide.has(point), point);
+  for (const point of ['22,18', '31,34', '49,33', '67,13']) assert.ok(wide.has(point), point);
+  assertExitReachable(g, temple);
   for (const tile of [g.GOLD, g.TITANIUM, g.MOSSY_STONE, g.DIAMOND]) assert.ok(temple.tiles.includes(tile));
   assert.ok(temple.decor.some((d) => d.kind === 'ruinPillar'));
   assert.ok(temple.decor.some((d) => d.kind === 'ruinDebris'));
-  assert.equal(temple.elevators.length, 2);
+  assert.equal(temple.elevators.length, 1);
   moveToStairs(g, step, temple.stairsUp); assert.equal(g.level, cavern);
   moveToStairs(g, step, cavern.stairsUp); assert.equal(g.level, arena);
 });
@@ -5103,7 +5090,7 @@ test('Amethyst and Diamond exchanges give their exact coins and remain atomic wi
   for (const [raw, polished, coin] of [['amethyst', 'polishedAmethyst', 'goldCoin'],
     ['diamond', 'polishedDiamond', 'aluminumCoin']]) {
     const full = createGame().game;
-    full.addItem('stone', 891); full.addItem(raw, 2);
+    full.addItem('stone', 1881); full.addItem(raw, 2);
     assert.equal(full.polishGem(raw), false); assert.equal(full.countItem(raw), 2);
     full.removeItem(raw, 2); full.addItem(polished, 2);
     assert.equal(full.sellPolishedGem(raw), false);
@@ -5207,7 +5194,7 @@ test('the shrine responds to F and touch, but a distant click and attacking its 
 });
 
 test('shrine guardian drops exactly two Diamonds and five Stone and returns after its cooldown', () => {
-  const { game: g, step } = shrineArena(); g.addItem('coal', 990); // full bag
+  const { game: g, step } = shrineArena(); g.addItem('coal', 1980); // full bag
   assert.equal(g.useGolemShrine(), true); let guardian = g.golems[0];
   while (!guardian.dead) hitGuardian(g, guardian);
   assert.equal(g.state.golemsSlain, 1); assert.equal(g.level.shrineCooldown, 20);
@@ -5281,17 +5268,17 @@ test('genuine v6 fights migrate proportionally with the new stair, spike cooldow
   const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-caverns-warden-v6.json'), 'utf8');
   const old = JSON.parse(text), loaded = createGame({ autoStart: false }); loaded.game.loadSaveText(text);
   const g = loaded.game, now = JSON.parse(g.createSaveText());
-  assert.equal(now.version, 9); assert.equal(g.level.id, 'stage10');
+  assert.equal(now.version, 14); assert.equal(g.level.id, 'stage10');
   assert.equal(g.warden.hp, old.warden.hp * 2); assert.equal(g.warden.phase, old.warden.phase);
   assert.equal(g.warden.action, 'spikes'); assert.equal(g.warden.hit, true);
   assert.equal(g.warden.spikeCooldown, g.BALANCE.wardenSpikeTick);
   for (const field of ['tiles', 'originalTiles']) {
-    const expected = old.areas.stage10[field].slice(); expected[7 * 59 + 29] = g.STAIRS_DOWN;
+    const expected = old.areas.stage10[field].slice(); expected[7 * 59 + 29] = g.DARKSTONE;
     assert.deepEqual(now.areas.stage10[field], expected, `only the exit changes ${field}`);
   }
   assert.deepEqual(now.areas.stage10.damage, old.areas.stage10.damage);
   assert.deepEqual(now.areas.stage10.pickups, old.areas.stage10.pickups);
-  assert.deepEqual(now.inventory, old.inventory); assert.equal(g.state.hp, old.state.hp);
+  assert.deepEqual(now.inventory, [...old.inventory, ...Array(10).fill(null)]); assert.equal(g.state.hp, old.state.hp);
   assert.equal(g.state.crabocksSlain, 0);
   for (const item of ['amethyst', 'polishedAmethyst', 'diamond', 'polishedDiamond']) assert.equal(g.storage[item], 0);
   loaded.elements.resume.click(); moveToStairs(g, loaded.step, g.level.stairsDown);
@@ -5363,8 +5350,8 @@ test('v6 migration preserves inactive Warden arena loot and cracks before the ne
   const now = JSON.parse(loaded.game.createSaveText()), changed = now.areas.stage10;
   assert.deepEqual(changed.damage, area.damage); assert.deepEqual(changed.pickups, area.pickups);
   for (const field of ['tiles', 'originalTiles']) {
-    const expected = area[field].slice(); expected[7 * width + 29] = fresh.game.STAIRS_DOWN;
-    assert.deepEqual(changed[field], expected);
+    const expected = area[field].slice(); expected[7 * width + 29] = fresh.game.DARKSTONE;
+    assertLegacyFormationOnly(loaded.game, 'stage10', expected, changed[field]);
   }
   loaded.elements.resume.click(); loaded.game.enterLevel('stage10');
   assert.equal(loaded.game.level.damage.size, 0, 'normal re-entry still restores cracks');
@@ -5443,19 +5430,19 @@ test('Ancient Mine connects to the temple, has traversable mine galleries and a 
   g.enterLevel('stage12');
   const temple = g.level;
   assert.equal(temple.downTarget, 'stage13');
-  assert.equal(temple.tiles[temple.stairsDown.ty * temple.w + temple.stairsDown.tx], g.STAIRS_DOWN);
+  assert.equal(temple.tiles[temple.stairsDown.ty * temple.w + temple.stairsDown.tx], g.MOSSY_STONE);
   moveToStairs(g, step, temple.stairsDown);
   const mine = g.level;
   assert.equal(mine.id, 'stage13'); assert.equal(mine.name, 'Ancient Mine');
   assert.equal(elements['area-kicker'].textContent, 'Stage 13');
   assert.equal(elements['area-subtitle'].textContent, 'The ancient people appeared to be miners, but something stopped them');
-  assert.equal(mine.upTarget, 'stage12'); assert.equal(mine.downTarget, null);
+  assert.equal(mine.upTarget, 'stage12'); assert.equal(mine.downTarget, 'stage14');
   assert.equal(mine.elevators.length, 1);
   const accessible = reachableForRadius(g, mine, g.BALANCE.golemRadius);
   for (const point of ['8,10', '40,10', '44,31', '70,35', '15,42', '30,42']) {
     assert.ok(accessible.has(point), `Ancient Golems can navigate to ${point}`);
   }
-  assert.ok(accessible.has(`${mine.elevators[0].tx},${mine.elevators[0].ty}`));
+  assert.ok(accessible.has(`${mine.stairsUp.tx},${mine.stairsUp.ty}`));
   for (const t of [g.GOLD, g.DIAMOND, g.MOSSY_STONE, g.IRON, g.BASALT]) assert.ok(mine.tiles.includes(t));
   assert.ok(mine.decor.some((d) => d.kind === 'mineRail'));
   assert.ok(mine.decor.some((d) => d.kind === 'mineSupport'));
@@ -5828,7 +5815,7 @@ test('Warden poison and its fractional tick survive a mid-attack save', () => {
   assert.equal(next.game.warden.hp, 3500 - 35 - 175);
 });
 
-test('genuine version-7 Temple saves keep every tile and legacy Mercury guardian armour when migrated and resaved', () => {
+test('genuine version-7 Temple saves keep terrain progress and legacy guardian armour when migrated and resaved', () => {
   const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-ancient-temple-v7.json'), 'utf8');
   const old = JSON.parse(text), run = createGame({ autoStart: false }), g = run.game;
   g.loadSaveText(text);
@@ -5843,13 +5830,13 @@ test('genuine version-7 Temple saves keep every tile and legacy Mercury guardian
   assert.ok(g.pickups.some((p) => p.item === 'diamond' && p.count === 2));
   const exit = g.level.stairsDown.ty * g.level.w + g.level.stairsDown.tx;
   for (const key of ['tiles', 'originalTiles']) {
-    const expected = old.areas.stage12[key].slice(); expected[exit] = g.STAIRS_DOWN;
-    assert.deepEqual(Array.from(g.level[key]), expected, `${key} preserved except the new staircase`);
+    const expected = old.areas.stage12[key].slice(); expected[exit] = g.MOSSY_STONE;
+    assertLegacyFormationOnly(g, 'stage12', expected, Array.from(g.level[key]));
   }
   const guardian = g.golems[0];
   assert.equal(guardian.shrine, true); assert.equal(guardian.maxHp, 841.5);
   assert.equal(guardian.hp, 736.5); assert.equal(guardian.poisonTime, 0);
-  const v9 = g.createSaveText(); assert.equal(JSON.parse(v9).version, 9);
+  const v9 = g.createSaveText(); assert.equal(JSON.parse(v9).version, 14);
   const restored = createGame({ autoStart: false }); restored.game.loadSaveText(v9);
   assert.equal(restored.game.golems[0].maxHp, 841.5);
   assert.equal(restored.game.golems[0].hp, 736.5);
@@ -5868,8 +5855,11 @@ test('genuine version-7 Amethyst saves preserve old enemy state and Mercury gran
   assert.equal(g.state.mercurySword, true); assert.equal(g.tierDamage(), 30);
   assert.equal(g.slimes[0].purple, true); assert.equal(g.slimes[0].hp, 47);
   assert.equal(g.spiders[0].crabock, true); assert.equal(g.spiders[0].hp, 62);
-  assert.deepEqual(Array.from(g.level.tiles), old.areas.stage11.tiles);
-  assert.deepEqual(Array.from(g.level.originalTiles), old.areas.stage11.originalTiles);
+  for (const field of ['tiles', 'originalTiles']) {
+    const expected = old.areas.stage11[field].slice();
+    expected[g.level.stairsDown.ty * g.level.w + g.level.stairsDown.tx] = g.STONE;
+    assert.deepEqual(Array.from(g.level[field]), expected, `the only change to ${field} is the covered exit`);
+  }
   const v9 = g.createSaveText(), loaded = createGame({ autoStart: false }); loaded.game.loadSaveText(v9);
   loaded.elements.resume.click();
   const crabock = loaded.game.spiders[0]; loaded.game.player.x = crabock.x - 40; loaded.game.player.y = crabock.y;
@@ -5995,9 +5985,9 @@ test('Basalt is distinct from Stone, breaks in one hit at every tier, and drops 
   assert.equal(g.countItem('basalt'), 12);
 });
 
-test('Basalt is stored and survives death like Stone, but has no crafting, melter or trade recipe', () => {
+test('Basalt is stored and survives death, without a melter or trade recipe', () => {
   const { game: g, elements } = createGame();
-  assert.equal(Object.keys(g.ITEMS).at(-1), 'basalt', 'existing Storage row ordering stays unchanged');
+  assert.equal(Object.keys(g.storage).indexOf('basalt'), Object.keys(g.ITEMS).indexOf('basalt'), 'existing Storage row ordering stays unchanged');
   g.addItem('basalt', 9); g.openStation('storage');
   const row = storageRow(elements, Object.keys(g.ITEMS).indexOf('basalt'));
   assert.equal(row.bag.textContent, '9'); assert.equal(row.stored.textContent, '0');
@@ -6018,7 +6008,7 @@ test('Basalt is stored and survives death like Stone, but has no crafting, melte
 
 test('a full bag leaves Basalt on the ground, and it survives saves, travel and later collection once', () => {
   const run = ancientMineArena(), g = run.game;
-  g.addItem('coal', 990); run.math.random = () => 0.999;
+  g.addItem('coal', 1980); run.math.random = () => 0.999;
   mine(g, g.BASALT); run.step(25);
   assert.equal(g.countItem('basalt'), 0); assert.equal(g.pickups.length, 1);
   assert.equal(g.pickups[0].phase, 'ground'); assert.equal(g.pickups[0].count, 2);
@@ -6079,7 +6069,7 @@ test('mined Basalt and cracked Diamond return on re-entry without losing the Bas
   assert.equal(g.countItem('basalt'), carried);
 });
 
-test('version-9 saves round-trip Basalt in the bag, chest, ground, flying loot and a Prospector target', () => {
+test('current saves round-trip Basalt in the bag, chest, ground, flying loot and a Prospector target', () => {
   const run = ancientMineArena(), g = run.game;
   g.addItem('basalt', 7); g.storage.basalt = 12;
   g.pickups.push(savedPickup('basalt', g.player.x + 32, g.player.y, { count: 2 }));
@@ -6089,7 +6079,7 @@ test('version-9 saves round-trip Basalt in the bag, chest, ground, flying loot a
   miner.oreTarget = { tx: 11, ty: 22, tile: g.BASALT, goalTx: 10, goalTy: 22, route: [], routeIndex: 0 };
   miner.mineProgress = 0.35; miner.haul.gold = 3; g.prospectors.push(miner);
   const text = g.createSaveText(), saved = JSON.parse(text);
-  assert.equal(saved.version, 9); assert.equal(saved.storage.basalt, 12);
+  assert.equal(saved.version, 14); assert.equal(saved.storage.basalt, 12);
   const next = createGame({ autoStart: false }); next.game.loadSaveText(text);
   assert.deepEqual(comparableSave(next.game), comparableSave(g));
   assert.equal(next.game.countItem('basalt'), 7); assert.equal(next.game.storage.basalt, 12);
@@ -6111,14 +6101,19 @@ for (const variant of ['active', 'inactive']) {
     assert.equal(next.elements['continue-save'].disabled, false, 'the existing browser slot is recognized');
     next.elements['continue-save'].click();
     const g = next.game, now = JSON.parse(g.createSaveText());
-    assert.equal(g.state.mode, 'paused'); assert.equal(now.version, 9);
+    assert.equal(g.state.mode, 'paused'); assert.equal(now.version, 14);
     assert.equal(now.currentLevel, old.currentLevel); assert.equal(g.storage.basalt, 0);
-    assert.deepEqual(now.inventory, old.inventory);
-    assert.deepEqual(now.storage, { ...old.storage, basalt: 0 });
-    assert.deepEqual(now.player, old.player); assert.deepEqual(now.state, old.state);
+    assert.deepEqual(now.inventory, [...old.inventory, ...Array(10).fill(null)]);
+    assert.deepEqual(now.storage, { ...old.storage, basalt: 0, liquidSilver: 0, liquidTitanium: 0, obsidian: 0, bone: 0 });
+    assert.deepEqual(now.player, old.player);
+    const expectedState = structuredClone(old.state); delete expectedState.tools; delete expectedState.mercurySword; expectedState.bagPage = 0; expectedState.mercuryDiscovered = true;
+    assert.deepEqual(now.state, expectedState);
     assert.deepEqual(now.enemies, old.enemies); assert.deepEqual(now.warden, old.warden);
-    assert.deepEqual(now.areas.stage7, old.areas.stage7, 'Titanium and Stone in earlier floors are untouched');
-    assert.deepEqual(now.areas.home, old.areas.home);
+    for (const [id, exit] of [['home', 9 * 27 + 9], ['stage7', 36 * 72 + 40]]) {
+      const prior = structuredClone(old.areas[id]);
+      for (const field of ['tiles', 'originalTiles']) prior[field][exit] = id === 'home' ? g.STAIRS_DOWN : g.STONE;
+      assertLegacyAreaPreserved(g, id, prior, now.areas[id]);
+    }
     const replacement = new Map([[g.STONE, g.BASALT], [g.TITANIUM, g.DIAMOND], [g.QUARTZ, g.IRON]]);
     const expected = structuredClone(old.areas.stage13);
     for (const field of ['tiles', 'originalTiles']) {
@@ -6127,6 +6122,7 @@ for (const variant of ['active', 'inactive']) {
     }
     assert.equal(expected.prospectors[0].oreTarget.tile, g.STONE);
     expected.prospectors[0].oreTarget.tile = g.BASALT;
+    expected.prospectors[0].provoked = true; // the legacy miner was injured
     assert.deepEqual(now.areas.stage13, expected, 'only the intended terrain and target values change');
     assert.deepEqual(now.areas.stage13.damage, old.areas.stage13.damage, 'partial mining cracks persist');
     assert.equal(now.areas.stage13.pickups[0].item, 'quartz', 'uncollected Quartz remains Quartz');
@@ -6171,4 +6167,1410 @@ test('invalid Basalt save data is rejected without changing the current run', ()
     assert.throws(() => g.loadSaveText(JSON.stringify(invalid)));
     assert.deepEqual(comparableSave(g), before, 'a rejected save leaves the live game untouched');
   }
+});
+
+// Crafted tools and the two-page inventory. These tests run without the
+// compatibility equipment used to set up the older combat/terrain scenarios.
+function newToolRun() { return createGame({ legacyTools: false }); }
+function toolAt(g, item) { return g.inventory.findIndex((cell) => cell && cell.item === item); }
+function equipCrafted(g, item) { const i = toolAt(g, item); assert.ok(i >= 0, `missing ${item}`); assert.equal(g.equipInventoryTool(i), true); }
+
+test('new saves begin with six stored Stone, an empty 20-slot bag, and no equipped tools', () => {
+  const { game: g, elements, listeners } = newToolRun();
+  assert.equal(g.storage.stone, 6); assert.equal(g.inventory.length, 20);
+  assert.equal(g.inventory.filter(Boolean).length, 0); assert.equal(g.equipment.pickaxe, null); assert.equal(g.equipment.sword, null);
+  assert.equal(elements.bag.children.length, 10); assert.equal(elements['pickaxe-tier'].textContent, 'EMPTY');
+  assert.match(elements.toast.textContent, /6 Stone from Storage, craft at the Forge/i, 'the new run explains how to get started');
+  const before = g.state.cooldown;
+  g.selectTool('sword'); g.swing(); assert.equal(g.state.cooldown, before, 'empty hands cannot attack');
+  g.enterLevel('stage1'); mine(g, g.STONE);
+  assert.equal(g.getTile(6, 5), g.STONE, 'empty hands cannot mine');
+  listeners.keydown[0]({ code: 'Space', target: {tagName: 'BODY'}, preventDefault: noop });
+  assert.equal(g.getTile(6, 5), g.STONE);
+});
+
+test('the six stored Stone make one Stone Pickaxe and one Stone Club, equipped separately', () => {
+  const { game: g, elements, listeners } = newToolRun();
+  g.openStation('storage'); assert.equal(g.withdrawFromStorage('stone', 6), 6); g.closeStation();
+  g.openStation('forge');
+  const row = elements['forge-recipes'].children[0]; row.children[1].click(); row.children[2].click();
+  assert.equal(g.countItem('stone'), 0); assert.equal(g.storage.stone, 0);
+  assert.equal(g.countItem('stonePickaxe'), 1); assert.equal(g.countItem('stoneSword'), 1);
+  assert.equal(g.equipment.pickaxe, null); g.closeStation();
+  listeners.keydown[0]({ code: 'ShiftLeft', target: {tagName: 'BODY'}, preventDefault: noop });
+  assert.equal(g.state.mode, 'inventory'); assert.equal(elements['inventory-grid'].children.length, 20);
+  let i = toolAt(g, 'stonePickaxe'); elements['inventory-grid'].children[i].click(); elements['inventory-equip'].click();
+  i = toolAt(g, 'stoneSword'); elements['inventory-grid'].children[i].click(); elements['inventory-equip'].click();
+  assert.equal(g.equipment.pickaxe.durability, 25); assert.equal(g.equipment.sword.durability, 25);
+  assert.equal(g.inventory.filter(Boolean).length, 0, 'equipped tools have their own slots');
+  assert.equal(elements['pickaxe-tier'].textContent, '25/25');
+  elements['inventory-close'].click(); assert.equal(g.state.mode, 'playing');
+  listeners.keydown[0]({ code: 'KeyQ', target: {tagName: 'BODY'}, preventDefault: noop }); assert.equal(g.state.tool, 'pickaxe');
+  listeners.keydown[0]({ code: 'KeyE', target: {tagName: 'BODY'}, preventDefault: noop }); assert.equal(g.state.tool, 'sword');
+});
+
+test('Stone, Darkstone and Basalt can be mixed for Stone tools, including in a full bag', () => {
+  const { game: g } = newToolRun();
+  g.addItem('stone', 5); g.addItem('darkstone', 1); g.addItem('basalt', 1); g.addItem('coal', 17 * 99);
+  // Nineteen occupied slots: one more resource fills the bag.
+  g.addItem('iron', 5); assert.equal(g.inventory.filter(Boolean).length, 20);
+  g.openStation('forge'); assert.equal(g.craftTool('stone', 'pickaxe'), true);
+  assert.equal(g.countItem('stone'), 4); assert.equal(g.countItem('darkstone'), 0); assert.equal(g.countItem('basalt'), 0);
+  assert.equal(g.countItem('stonePickaxe'), 1, 'spending small stacks frees room for the output');
+  g.addItem('gold', 1); assert.equal(g.inventory.filter(Boolean).length, 20);
+  assert.equal(g.craftTool('stone', 'sword'), false, 'no output slot remains after spending part of the larger stack');
+  assert.equal(g.countItem('stone'), 4, 'failed craft is atomic');
+});
+
+test('every metal is melted with coal, then three liquids craft its chosen tool', () => {
+  for (const [ore, liquid, material, uses] of [['copper', 'ingot', 'copper', 40], ['iron', 'ironIngot', 'iron', 55],
+    ['silver', 'liquidSilver', 'silver', 60], ['titanium', 'liquidTitanium', 'titanium', 80]]) {
+    const run = newToolRun(), g = run.game;
+    g.addItem(ore, 3); g.addItem('coal', 3);
+    for (let i = 0; i < 3; i++) {
+      g.openStation('melter'); assert.equal(g.selectMelterOre(ore), true); g.loadSlot(ore); g.loadSlot('coal');
+      assert.equal(g.melt(), true); run.step(30);
+    }
+    assert.equal(g.countItem(liquid), 3, `${ore} yields three liquid metal`);
+    g.openStation('forge'); assert.equal(g.craftTool(material, 'sword'), true);
+    assert.equal(g.countItem(liquid), 0); equipCrafted(g, material + 'Sword');
+    assert.equal(g.equipment.sword.durability, uses);
+  }
+});
+
+test('pickaxes spend durability per block broken, while swords spend durability only on hits', () => {
+  for (const [material, uses] of [['stone', 25], ['copper', 40], ['iron', 55], ['silver', 60], ['titanium', 80]]) {
+    const { game: g } = newToolRun(); g.enterLevel('stage1');
+    g.equipment.pickaxe = g.makeTool(material, 'pickaxe');
+    for (let i = 0; i < uses; i++) {
+      mine(g, g.STONE); assert.equal(g.getTile(6, 5), g.FLOOR); g.pickups.length = 0;
+      if (i < uses - 1) assert.equal(g.equipment.pickaxe.durability, uses - i - 1);
+    }
+    assert.equal(g.equipment.pickaxe, null, `${material} pickaxe breaks after ${uses} blocks`);
+    g.equipment.sword = g.makeTool(material, 'sword'); g.selectTool('sword');
+    for (let i = 0; i < 5; i++) { g.state.cooldown = 0; g.swing(); }
+    assert.equal(g.equipment.sword.durability, uses, 'misses do not use durability');
+    const target = g.makeGolem(g.player.x + 32, g.player.y); target.hp = 100000; g.golems.push(target);
+    g.pointer.x = 672; g.pointer.y = 400; g.pointer.inside = true;
+    for (let i = 0; i < uses; i++) { g.state.cooldown = 0; g.swing(); }
+    assert.equal(g.equipment.sword, null, `${material} sword breaks after ${uses} successful attacks`);
+  }
+  const { game: g } = newToolRun(); g.enterLevel('stage2'); g.equipment.pickaxe = g.makeTool('stone', 'pickaxe');
+  mine(g, g.IRON); assert.equal(g.equipment.pickaxe.durability, 25, 'a crack is not a mined block');
+  for (let i = 0; i < 4; i++) { g.state.cooldown = 0; g.swing(); }
+  assert.equal(g.getTile(6, 5), g.FLOOR); assert.equal(g.equipment.pickaxe.durability, 24);
+});
+
+test('Silver has Iron mining strength and deals 45 to Ghosts and Grave Diggers, 30 to others', () => {
+  const { game: g } = newToolRun(); g.enterLevel('stage8'); suppressNewEnemySpawns(g.level);
+  g.equipment.pickaxe = g.makeTool('silver', 'pickaxe'); assert.equal(g.pickaxeHits(g.TILES[g.IRON]), 2);
+  g.equipment.sword = g.makeTool('silver', 'sword'); g.selectTool('sword');
+  g.player.x = g.camera.x = 10.5 * 32; g.player.y = g.camera.y = 10.5 * 32;
+  const ghost = g.makeGhost(g.player.x + 45, g.player.y), digger = g.makeGraveDigger(g.player.x + 48, g.player.y, 0);
+  const slime = g.makeSlime(g.player.x + 50, g.player.y); g.ghosts.push(ghost); g.graveDiggers.push(digger); g.slimes.push(slime);
+  g.pointer.inside = true; g.pointer.x = 700; g.pointer.y = 400; g.swing();
+  assert.equal(ghost.hp, 175 - 45); assert.equal(digger.hp, 210 - 45); assert.equal(slime.hp, 60 - 30);
+  assert.equal(g.equipment.sword.durability, 59, 'one multi-target attack is one use');
+});
+
+test('Mercury costs three per sword, preserves poison, adds ten uses and fully repairs once', () => {
+  const { game: g } = newToolRun();
+  g.equipment.sword = g.makeTool('iron', 'sword'); g.equipment.sword.durability = 3; g.addItem('mercury', 6);
+  g.openStation('forge'); assert.equal(g.upgradeMercurySword(), true);
+  assert.equal(g.countItem('mercury'), 3); assert.equal(g.equipment.sword.mercury, true);
+  assert.equal(g.equipment.sword.durability, 65); assert.equal(g.maxToolUses(g.equipment.sword), 65);
+  g.equipment.sword.durability = 20; assert.equal(g.upgradeMercurySword(), false);
+  assert.equal(g.equipment.sword.durability, 20); assert.equal(g.countItem('mercury'), 3);
+  g.closeStation(); g.enterLevel('stage13'); suppressNewEnemySpawns(g.level);
+  g.player.x = g.camera.x = 12.5 * 32; g.player.y = g.camera.y = 22.5 * 32;
+  const skeleton = g.makeInfectedSkeleton(g.player.x + 45, g.player.y, -1, true); g.infectedSkeletons.push(skeleton);
+  g.pointer.inside = true; g.pointer.x = 685; g.pointer.y = 400; g.selectTool('sword'); g.state.cooldown = 0; g.swing();
+  assert.ok(skeleton.poisonTime >= 4 && skeleton.poisonTime <= 8); assert.equal(g.equipment.sword.durability, 19);
+});
+
+test('inventory switches bars with minus, moves and swaps slots, equips, unequips, and confirms discards', () => {
+  const { game: g, elements, listeners } = newToolRun();
+  g.addItem('stone', 5); g.addItem('copperSword', 1); g.addItem('iron', 8);
+  listeners.keydown[0]({ code: 'Minus', target: {tagName: 'BODY'}, preventDefault: noop });
+  assert.equal(g.state.bagPage, 1); assert.equal(elements['bag-page-label'].textContent, '2/2');
+  elements['bag-page'].click(); assert.equal(g.state.bagPage, 0);
+  elements['inventory-open'].click(); assert.equal(g.state.mode, 'inventory');
+  const cells = elements['inventory-grid'].children;
+  cells[0].click(); cells[19].click(); assert.equal(g.inventory[19].item, 'stone'); assert.equal(g.inventory[0], null);
+  const sword = toolAt(g, 'copperSword'); cells[sword].click(); elements['equip-sword'].click();
+  assert.equal(g.equipment.sword.item, 'copperSword'); assert.equal(g.inventory[sword], null);
+  elements['equip-sword'].click(); assert.equal(g.equipment.sword, null); assert.equal(g.countItem('copperSword'), 1);
+  assert.equal(elements['inventory-cancel-discard'].classList.contains('is-hidden'), true);
+  cells[19].click(); elements['inventory-discard'].click(); assert.equal(g.inventory[19].count, 5);
+  assert.equal(elements['inventory-cancel-discard'].classList.contains('is-hidden'), false);
+  elements['inventory-cancel-discard'].click(); assert.equal(g.inventory[19].count, 5);
+  assert.equal(elements['inventory-cancel-discard'].classList.contains('is-hidden'), true);
+  elements['inventory-discard'].click(); elements['inventory-discard'].click(); assert.equal(g.inventory[19], null);
+  listeners.keydown[0]({ code: 'Escape', target: {tagName: 'BODY'}, preventDefault: noop });
+  assert.equal(g.state.mode, 'playing');
+});
+
+test('tools survive death intact while ordinary bag resources are halved', () => {
+  const { game: g } = newToolRun(); g.addItem('copperPickaxe', 1); g.addItem('ironSword', 1); equipCrafted(g, 'ironSword');
+  g.equipment.sword.durability = 13; g.addItem('stone', 5); g.storage.stone = 9; g.respawnAtBase();
+  assert.equal(g.equipment.sword.durability, 13); assert.equal(g.countItem('copperPickaxe'), 1);
+  assert.equal(g.countItem('stone'), 3); assert.equal(g.storage.stone, 9);
+});
+
+test('current saves round-trip independent tool durability, Mercury, equipment, inventory pages and liquid metal', () => {
+  const run = newToolRun(), g = run.game; g.addItem('silverPickaxe', 1); g.addItem('ironSword', 1);
+  equipCrafted(g, 'silverPickaxe'); equipCrafted(g, 'ironSword');
+  g.equipment.pickaxe.durability = 14; g.equipment.sword.mercury = true; g.equipment.sword.durability = 7; g.state.mercuryDiscovered = true;
+  g.addItem('copperSword', 1); g.inventory[toolAt(g, 'copperSword')].durability = 19;
+  g.addItem('liquidSilver', 12); g.storage.liquidTitanium = 3; g.switchBagPage();
+  const text = g.createSaveText(), first = JSON.parse(text);
+  assert.equal(first.version, 14); assert.equal(first.inventory.length, 20); assert.equal(first.state.bagPage, 1);
+  const loaded = createGame({ autoStart: false, legacyTools: false }); loaded.game.loadSaveText(text);
+  assert.deepEqual(comparableSave(loaded.game), comparableSave(g));
+  assert.equal(loaded.game.equipment.pickaxe.durability, 14); assert.equal(loaded.game.equipment.sword.durability, 7);
+  assert.equal(loaded.game.equipment.sword.mercury, true); assert.equal(loaded.game.storage.liquidTitanium, 3);
+});
+
+for (const variant of ['active', 'inactive']) {
+  test(`genuine v9 ${variant} saves keep progress and receive matching equipped tools`, () => {
+    const text = fs.readFileSync(path.join(__dirname, 'fixtures', `pre-crafting-tools-${variant}-v9.json`), 'utf8');
+    const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false }); run.game.loadSaveText(text);
+    const g = run.game, now = JSON.parse(g.createSaveText());
+    assert.equal(now.version, 14); assert.equal(now.currentLevel, old.currentLevel);
+    assert.deepEqual(now.inventory.slice(0, 10), old.inventory); assert.equal(now.inventory.slice(10).filter(Boolean).length, 0);
+    assert.equal(g.equipment.pickaxe.item, 'titaniumPickaxe'); assert.equal(g.equipment.pickaxe.durability, 80);
+    assert.equal(g.equipment.sword.item, 'ironSword'); assert.equal(g.equipment.sword.mercury, true); assert.equal(g.equipment.sword.durability, 65);
+    assert.equal(g.storage.stone, old.storage.stone); assert.equal(g.storage.ingot, 13); assert.equal(g.storage.ironIngot, 11);
+    assert.equal(g.ITEMS.ingot.name, 'Liquid Copper'); assert.equal(g.ITEMS.ironIngot.name, 'Liquid Iron');
+    const expectedAreas = structuredClone(old.areas);
+    for (const [id, exit] of [['home', 9 * 27 + 9], ['stage7', 36 * 72 + 40]]) {
+      for (const field of ['tiles', 'originalTiles']) expectedAreas[id][field][exit] = id === 'home' ? g.STAIRS_DOWN : g.STONE;
+    }
+    expectedAreas.stage13.prospectors[0].provoked = true;
+    assert.deepEqual(Object.keys(now.areas).sort(), Object.keys(expectedAreas).sort());
+    for (const id of Object.keys(expectedAreas)) assertLegacyAreaPreserved(g, id, expectedAreas[id], now.areas[id]);
+    assert.deepEqual(now.enemies, old.enemies);
+    assert.equal(g.state.hp, old.state.hp); assert.equal(g.state.poisonTime, old.state.poisonTime);
+    const again = createGame({ autoStart: false, legacyTools: false }); again.game.loadSaveText(g.createSaveText());
+    assert.deepEqual(comparableSave(again.game), comparableSave(g));
+  });
+}
+
+test('current saves reject malformed, duplicated or impossible tool state transactionally', () => {
+  const { game: g } = newToolRun(); g.equipment.sword = g.makeTool('silver', 'sword');
+  g.addItem('stonePickaxe', 1); const original = JSON.parse(g.createSaveText()), baseline = comparableSave(g);
+  const bad = [
+    (s) => { s.equipment.sword.durability = 0; },
+    (s) => { s.equipment.sword.durability = 61; },
+    (s) => { s.equipment.sword.count = 2; },
+    (s) => { s.equipment.pickaxe = s.equipment.sword; },
+    (s) => { s.inventory[0].mercury = true; },
+    (s) => { s.inventory.pop(); },
+    (s) => { s.melter.silver = -1; },
+    (s) => { s.state.bagPage = 2; },
+  ];
+  for (const mutate of bad) { const invalid = structuredClone(original); mutate(invalid);
+    assert.throws(() => g.loadSaveText(JSON.stringify(invalid))); assert.deepEqual(comparableSave(g), baseline); }
+});
+
+test('real inventory controls preserve individual tools when swapping a full bag and canceling discard', () => {
+  const { game: g, elements, listeners } = newToolRun();
+  g.equipment.sword = g.makeTool('iron', 'sword', true); g.equipment.sword.durability = 11;
+  g.addItem('stoneSword', 20);
+  g.inventory[0].durability = 7;
+  const key = (code) => listeners.keydown[0]({ code, target: { tagName: 'BODY' }, preventDefault: noop });
+  key('Minus'); assert.equal(elements['bag-page-label'].textContent, '2/2');
+  assert.equal(elements.bag.children.length, 10);
+  assert.match(elements.bag.children[0].title, /Stone Club/);
+  key('Digit1'); assert.equal(g.state.bagPage, 1, 'number keys no longer select inventory');
+  assert.ok(elements.bag.children.every((cell) => !cell.classList.contains('is-selected')));
+  key('ShiftLeft'); assert.equal(g.state.mode, 'inventory');
+  elements['equip-sword'].click();
+  assert.equal(g.equipment.sword.durability, 11); assert.match(elements['inventory-detail'].textContent, /full/i);
+  const slots = elements['inventory-grid'].children;
+  slots[0].click(); elements['equip-sword'].click();
+  assert.equal(g.equipment.sword.item, 'stoneSword'); assert.equal(g.equipment.sword.durability, 7);
+  assert.equal(g.inventory[0].item, 'ironSword'); assert.equal(g.inventory[0].mercury, true); assert.equal(g.inventory[0].durability, 11);
+  slots[0].click(); elements['inventory-equip'].click();
+  assert.equal(g.equipment.sword.item, 'ironSword'); assert.equal(g.equipment.sword.mercury, true); assert.equal(g.equipment.sword.durability, 11);
+  slots[0].click(); elements['inventory-discard'].click(); elements['inventory-cancel-discard'].click();
+  assert.equal(g.inventory[0].durability, 7, 'canceling destruction preserves the item');
+  elements['inventory-discard'].click(); elements['inventory-discard'].click();
+  assert.equal(g.inventory[0], null); elements['equip-sword'].click();
+  assert.equal(g.equipment.sword, null); assert.equal(g.inventory[0].item, 'ironSword');
+  key('ShiftRight'); assert.equal(g.state.mode, 'playing');
+});
+
+test('Shift remains usable for bulk station transfers instead of opening inventory', () => {
+  const { game: g, elements, listeners } = newToolRun();
+  g.openStation('storage');
+  listeners.keydown[0]({ code: 'ShiftLeft', target: { tagName: 'BODY' }, preventDefault: noop });
+  assert.equal(g.state.mode, 'station');
+  storageRow(elements, Object.keys(g.storage).indexOf('stone')).take.click({ shiftKey: true });
+  assert.equal(g.storage.stone, 0); assert.equal(g.countItem('stone'), 6);
+  g.closeStation();
+  listeners.keydown[0]({ code: 'ShiftLeft', target: { tagName: 'BODY' }, preventDefault: noop });
+  assert.equal(g.state.mode, 'inventory');
+});
+
+test('Mercury follows its individual sword through equipment swaps; immunities still apply to real swings', () => {
+  const { game: g, elements } = newToolRun();
+  g.addItem('silverSword', 1); g.addItem('stoneSword', 1); g.addItem('mercury', 3);
+  elements['inventory-open'].click();
+  let slot = toolAt(g, 'silverSword'); elements['inventory-grid'].children[slot].click(); elements['inventory-equip'].click();
+  elements['inventory-close'].click(); g.openStation('forge'); elements['upgrade-mercury'].click();
+  assert.equal(g.equipment.sword.mercury, true); assert.equal(g.equipment.sword.durability, 70); g.closeStation();
+  g.enterLevel('stage13'); suppressNewEnemySpawns(g.level);
+  g.player.x = g.camera.x = 12.5 * 32; g.player.y = g.camera.y = 22.5 * 32;
+  const skeleton = g.makeInfectedSkeleton(g.player.x + 40, g.player.y, -1, true);
+  const venom = g.makeSpider(g.player.x + 43, g.player.y, false, true);
+  const ghost = g.makeGhost(g.player.x + 46, g.player.y);
+  g.infectedSkeletons.push(skeleton); g.spiders.push(venom); g.ghosts.push(ghost); g.selectTool('sword');
+  elements.game.dispatch('pointerdown', { clientX: 680, clientY: 400, pointerType: 'mouse' });
+  assert.ok(skeleton.poisonTime >= 4 && skeleton.poisonTime <= 8);
+  assert.equal(venom.poisonTime, 0); assert.equal(ghost.poisonTime, 0);
+  assert.equal(venom.hp, 315 - 30); assert.equal(ghost.hp, 175 - 45);
+  elements['inventory-open'].click(); slot = toolAt(g, 'stoneSword');
+  elements['inventory-grid'].children[slot].click(); elements['equip-sword'].click(); elements['inventory-close'].click();
+  assert.equal(g.equipment.sword.mercury, false);
+  assert.equal(g.inventory[slot].mercury, true); assert.equal(g.inventory[slot].durability, 69);
+  const fresh = g.makeInfectedSkeleton(g.player.x + 40, g.player.y, -1, true); g.infectedSkeletons.push(fresh);
+  g.state.cooldown = 0; elements.game.dispatch('pointerdown', { clientX: 680, clientY: 400, pointerType: 'mouse' });
+  assert.equal(fresh.poisonTime, 0, 'an unenhanced replacement sword does not inherit poison');
+  elements['inventory-open'].click(); elements['inventory-grid'].children[slot].click(); elements['equip-sword'].click();
+  assert.equal(g.equipment.sword.mercury, true); assert.equal(g.equipment.sword.durability, 69);
+  assert.equal(g.inventory[slot].item, 'stoneSword'); assert.equal(g.inventory[slot].durability, 24);
+});
+
+// Covered exits, provocation, discovery and the v11 save format.
+test('sword durability is unchanged by misses and spent once on a multi-enemy final hit', () => {
+  const { game: g } = newToolRun();
+  g.equipment.sword = g.makeTool('stone', 'sword');
+  g.selectTool('sword');
+  g.camera.x = g.player.x; g.camera.y = g.player.y;
+  g.pointer.inside = true; g.pointer.x = 700; g.pointer.y = 400;
+  for (let i = 0; i < 20; i++) { g.state.cooldown = 0; g.swing(); }
+  assert.equal(g.equipment.sword.durability, 25, 'empty swings are free');
+  const behind = g.makeSlime(g.player.x - 45, g.player.y, false);
+  const distant = g.makeSlime(g.player.x + 180, g.player.y, false);
+  g.slimes.push(behind, distant);
+  g.state.cooldown = 0; g.swing();
+  assert.equal(g.equipment.sword.durability, 25, 'out-of-arc and out-of-range enemies are misses');
+  const first = g.makeSlime(g.player.x + 45, g.player.y - 8, false);
+  const second = g.makeSlime(g.player.x + 45, g.player.y + 8, false);
+  g.slimes.push(first, second);
+  g.state.cooldown = 0; g.swing();
+  assert.equal(first.hp, first.maxHp - 10); assert.equal(second.hp, second.maxHp - 10);
+  assert.equal(g.equipment.sword.durability, 24, 'two hits consume just one use');
+  g.equipment.sword.durability = 1; g.state.cooldown = 0; g.swing();
+  assert.equal(first.hp, first.maxHp - 20); assert.equal(second.hp, second.maxHp - 20);
+  assert.equal(g.equipment.sword, null, 'the final use hits both targets before breaking');
+});
+
+test('an enhanced sword applies its effect even on the final multi-target hit', () => {
+  const { game: g } = newToolRun();
+  g.equipment.sword = g.makeTool('iron', 'sword', true);
+  g.equipment.sword.durability = 1; g.state.mercuryDiscovered = true;
+  g.selectTool('sword'); g.camera.x = g.player.x; g.camera.y = g.player.y;
+  g.pointer.inside = true; g.pointer.x = 700; g.pointer.y = 400;
+  const a = g.makeSlime(g.player.x + 45, g.player.y - 5, false);
+  const b = g.makeSlime(g.player.x + 45, g.player.y + 5, false);
+  g.slimes.push(a, b); g.swing();
+  assert.ok(a.poisonTime >= 4 && b.poisonTime >= 4);
+  assert.equal(g.equipment.sword, null);
+});
+
+test('attacked Prospectors pursue and fight without treasure, including after reload and re-entry', () => {
+  for (const [id, skeleton] of [['stage3', false], ['stage13', true]]) {
+    const run = newToolRun(), g = run.game;
+    g.equipment.sword = g.makeTool('stone', 'sword'); g.enterLevel(id);
+    suppressNewEnemySpawns(g.level);
+    // Use a known clear area while preserving the generated terrain snapshot.
+    const px = Math.floor(g.player.x / 32), py = Math.floor(g.player.y / 32);
+    for (let y = py - 2; y <= py + 2; y++) for (let x = px - 2; x <= px + 4; x++) {
+      if (x > 0 && y > 0 && x < g.level.w - 1 && y < g.level.h - 1 &&
+          (!g.level.stairsUp || x !== g.level.stairsUp.tx || y !== g.level.stairsUp.ty)) g.setTile(x, y, g.FLOOR);
+    }
+    const p = g.makeProspector(g.player.x + 48, g.player.y, skeleton); p.speed = 0;
+    p.scanTimer = p.wanderTimer = 999; g.prospectors.push(p);
+    run.step(1);
+    assert.equal(p.provoked, false); assert.equal(p.chasing, false); assert.equal(g.dynamites.length, 0);
+    g.selectTool('sword'); g.camera.x = g.player.x; g.camera.y = g.player.y;
+    g.pointer.inside = true; g.pointer.x = 688; g.pointer.y = 400;
+    g.state.cooldown = 0; g.swing();
+    assert.equal(p.hp, p.maxHp - 10); assert.equal(p.provoked, true);
+    assert.equal(g.countItem('gold') + g.countItem('silver'), 0);
+    run.step(1); assert.equal(p.chasing, true); assert.equal(g.dynamites.length, 1);
+    assert.ok(p.throwCd > 7.9 && p.throwCd <= 8, 'the existing eight-second cooldown remains');
+    const text = g.createSaveText(), restored = createGame({ autoStart: false, legacyTools: false });
+    restored.game.loadSaveText(text); assert.equal(restored.game.prospectors[0].provoked, true);
+    restored.elements.resume.click(); restored.game.enterLevel('home'); restored.game.enterLevel(id);
+    const survivor = restored.game.prospectors[0]; assert.equal(survivor.provoked, true);
+    restored.game.player.x = survivor.x - 48; restored.game.player.y = survivor.y;
+    survivor.throwCd = 0; restored.game.state.invuln = 999; restored.step(2);
+    assert.equal(survivor.chasing, true, `${id} remains hostile after a normal reset`);
+    assert.equal(restored.game.dynamites.length, 1);
+    // Close-range behavior still deals contact damage without any treasure.
+    restored.game.dynamites.length = 0; restored.game.state.invuln = 0;
+    restored.game.player.x = survivor.x - 24; restored.game.player.y = survivor.y;
+    const hp = restored.game.state.hp; survivor.attackCd = 0; restored.step(1);
+    assert.equal(restored.game.state.hp, hp - survivor.dmg);
+  }
+});
+
+test('every ordinary exit is reachable, mineable and permanently open through death and save reload', () => {
+  const { game: g } = createGame();
+  const ids = ['home', ...Array.from({ length: 13 }, (_, i) => `stage${i + 1}`)];
+  for (const id of ids) {
+    if (g.level.id !== id) g.enterLevel(id);
+    const area = g.level, exit = area.stairsDown, at = exit.ty * area.w + exit.tx;
+    if (id === 'home') {
+      assert.equal(area.tiles[at], g.STAIRS_DOWN, 'Home starts open');
+      assert.equal(area.originalTiles[at], g.STAIRS_DOWN);
+      assert.equal(area.tiles.includes(g.STONE), false, 'no Stone blocks in Home');
+      assert.equal(area.originalTiles.includes(g.STONE), false, 'Stone does not reset in Home');
+    } else {
+      const expected = id === 'stage9' || id === 'stage10' ? g.DARKSTONE : id === 'stage12' ? g.MOSSY_STONE : id === 'stage13' ? g.BASALT : g.STONE;
+      assert.equal(area.tiles[at], expected, `${id} starts covered with its own rock`);
+      assert.equal(area.originalTiles[at], expected); assert.equal(g.isSolid(exit.tx, exit.ty), true);
+      assertExitReachable(g, area); uncoverExit(g, exit);
+      assert.equal(area.tiles[at], g.STAIRS_DOWN); assert.equal(area.originalTiles[at], g.STAIRS_DOWN);
+    }
+    g.enterLevel(id === 'home' ? 'stage1' : 'home'); g.enterLevel(id);
+    assert.equal(area.tiles[at], g.STAIRS_DOWN, `${id} does not replace its cover on re-entry`);
+  }
+  g.respawnAtBase();
+  assert.equal(g.level.tiles[g.level.stairsDown.ty * g.level.w + g.level.stairsDown.tx], g.STAIRS_DOWN);
+  const text = g.createSaveText(), next = createGame({ autoStart: false }); next.game.loadSaveText(text);
+  for (const id of ids) {
+    const area = next.game.levels[id], exit = area.stairsDown, at = exit.ty * area.w + exit.tx;
+    assert.equal(area.tiles[at], g.STAIRS_DOWN, `${id} remains discovered after reload`);
+    assert.equal(area.originalTiles[at], g.STAIRS_DOWN);
+  }
+});
+
+test('Drill Moles and stale Prospector mining routes cannot remove a covered exit', () => {
+  const run = createGame(), g = run.game;
+  g.enterLevel('stage2'); suppressNewEnemySpawns(g.level);
+  const exit = g.level.stairsDown, x = (exit.tx + 0.5) * 32, y = (exit.ty + 0.5) * 32;
+  const mole = g.makeMole(x, y); mole.speed = 0; mole.lastTile = '';
+  g.moles.push(mole); run.math.random = () => 0;
+  run.step(1); assert.equal(g.getTile(exit.tx, exit.ty), g.STONE);
+  assert.equal(g.pickups.length, 0);
+  // An ordinary rock still breaks on a successful roll.
+  mole.x = (exit.tx + 2.5) * 32; mole.y = y; mole.lastTile = '';
+  g.setTile(exit.tx + 2, exit.ty, g.STONE); run.step(1);
+  assert.equal(g.getTile(exit.tx + 2, exit.ty), g.FLOOR);
+
+  g.enterLevel('stage3'); suppressNewEnemySpawns(g.level);
+  const down = g.level.stairsDown;
+  const reachable = reachableWalkableTiles(g, g.level);
+  const [dx, dy] = [[1,0],[-1,0],[0,1],[0,-1]].find(([dx,dy]) => reachable.has(`${down.tx+dx},${down.ty+dy}`));
+  const miner = g.makeProspector((down.tx + dx + 0.5) * 32, (down.ty + dy + 0.5) * 32);
+  miner.speed = 0; miner.scanTimer = 999;
+  miner.oreTarget = { tx: down.tx, ty: down.ty, tile: g.STONE,
+    goalTx: down.tx + dx, goalTy: down.ty + dy, route: [], routeIndex: 0 };
+  miner.mineProgress = g.BALANCE.prospectorMineTime; g.prospectors.push(miner);
+  run.step(1); assert.equal(g.getTile(down.tx, down.ty), g.STONE);
+  assert.ok(!miner.oreTarget || miner.oreTarget.tx !== down.tx || miner.oreTarget.ty !== down.ty);
+});
+
+test('Mercury controls remain hidden until an actual pickup and stay discovered after spending or reload', () => {
+  const run = newToolRun(), g = run.game, e = run.elements;
+  const mercuryIndex = Object.keys(g.storage).indexOf('mercury');
+  const mercuryRow = e['storage-rows'].children[mercuryIndex];
+  g.openStation('forge');
+  assert.equal(e['forge-mercury'].classList.contains('is-hidden'), true);
+  g.closeStation(); g.openStation('storage');
+  assert.equal(mercuryRow.classList.contains('is-hidden'), true);
+  g.closeStation();
+  g.addItem('stone', 1980);
+  assert.equal(g.addItem('mercury', 1), 1, 'a full bag cannot receive the item');
+  assert.equal(g.state.mercuryDiscovered, false);
+  g.openStation('forge'); assert.equal(e['forge-mercury'].classList.contains('is-hidden'), true); g.closeStation();
+  g.removeItem('stone', 99); assert.equal(g.addItem('mercury', 3), 0);
+  assert.equal(g.state.mercuryDiscovered, true);
+  g.equipment.sword = g.makeTool('stone', 'sword'); g.openStation('forge');
+  assert.equal(e['forge-mercury'].classList.contains('is-hidden'), false);
+  assert.equal(g.upgradeMercurySword(), true); assert.equal(g.countItem('mercury'), 0);
+  g.closeStation(); g.openStation('storage'); assert.equal(mercuryRow.classList.contains('is-hidden'), false); g.closeStation();
+  // Even if the last enhanced item is later lost, the discovery itself survives.
+  g.equipment.sword = null;
+  const saved = g.createSaveText(), next = createGame({ autoStart: false, legacyTools: false });
+  next.game.loadSaveText(saved); assert.equal(next.game.state.mercuryDiscovered, true);
+  next.elements.resume.click(); next.game.openStation('forge');
+  assert.equal(next.elements['forge-mercury'].classList.contains('is-hidden'), false);
+  next.game.start(); next.game.openStation('forge');
+  assert.equal(next.elements['forge-mercury'].classList.contains('is-hidden'), true, 'a new run starts undiscovered');
+});
+
+test('genuine v10 saves preserve visited exits, equipment, inventory and injured Prospector provocation', () => {
+  for (const variant of ['active', 'inactive']) {
+    const text = fs.readFileSync(path.join(__dirname, 'fixtures', `pre-covered-exits-${variant}-v10.json`), 'utf8');
+    const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false });
+    assert.equal(old.version, 10); run.game.loadSaveText(text);
+    const g = run.game, area = g.levels.stage3, exit = area.stairsDown, at = exit.ty * area.w + exit.tx;
+    assert.equal(g.level.id, old.currentLevel);
+    assert.deepEqual(JSON.parse(JSON.stringify(g.inventory)), old.inventory);
+    assert.deepEqual(JSON.parse(JSON.stringify(g.equipment)), old.equipment);
+    assert.equal(g.storage.mercury, old.storage.mercury); assert.equal(g.state.mercuryDiscovered, true);
+    assert.equal(area.prospectors[0].hp, old.areas.stage3.prospectors[0].hp);
+    assert.equal(area.prospectors[0].provoked, true, 'injured old miners infer provocation');
+    assert.equal(area.tiles[at], variant === 'active' ? g.STONE : g.STAIRS_DOWN);
+    const again = createGame({ autoStart: false, legacyTools: false }); again.game.loadSaveText(g.createSaveText());
+    assert.deepEqual(comparableSave(again.game), comparableSave(g));
+  }
+});
+
+test('v10 migration never buries the saved player, Prospector, enemy, ground loot or mining route', () => {
+  const original = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-covered-exits-active-v10.json'), 'utf8'));
+  const reference = createGame({ autoStart: false }); reference.game.loadSaveText(JSON.stringify(original));
+  const area = reference.game.level, exit = area.stairsDown;
+  const x = (exit.tx + 0.5) * 32, y = (exit.ty + 0.5) * 32;
+  const template = createGame(); template.game.enterLevel('stage3');
+  template.game.slimes.push(template.game.makeSlime(x, y, false));
+  const savedSlime = JSON.parse(template.game.createSaveText()).enemies.slimes[0];
+  const scenarios = {
+    player: (save) => { save.player.x = x; save.player.y = y; },
+    prospector: (save) => { save.areas.stage3.prospectors[0].x = x; save.areas.stage3.prospectors[0].y = y; },
+    enemy: (save) => { save.enemies.slimes.push(savedSlime); },
+    loot: (save) => { save.areas.stage3.pickups.push(savedPickup('gold', x, y)); },
+    flyingLoot: (save) => { save.areas.stage3.pickups.push(savedPickup('gold', x, y, { phase: 'flying', x: x + 80 })); },
+    route: (save) => { save.areas.stage3.prospectors[0].oreTarget = { tx: exit.tx + 1, ty: exit.ty,
+      tile: reference.game.STONE, goalTx: exit.tx, goalTy: exit.ty, route: [{ tx: exit.tx, ty: exit.ty }], routeIndex: 0 }; },
+  };
+  for (const [name, change] of Object.entries(scenarios)) {
+    const save = structuredClone(original); change(save);
+    const run = createGame({ autoStart: false }); run.game.loadSaveText(JSON.stringify(save));
+    const lv = run.game.levels.stage3, at = exit.ty * lv.w + exit.tx;
+    assert.equal(lv.tiles[at], run.game.STAIRS_DOWN, `${name} is not buried`);
+    assert.equal(lv.originalTiles[at], run.game.STAIRS_DOWN);
+    const again = createGame({ autoStart: false }); again.game.loadSaveText(run.game.createSaveText());
+    assert.equal(again.game.levels.stage3.tiles[at], again.game.STAIRS_DOWN);
+  }
+});
+
+test('the current save rejects contradictory exit, discovery and Prospector state without changing the live run', () => {
+  const run = createGame(), g = run.game; g.enterLevel('stage3');
+  const enemy = g.makeProspector(g.player.x + 32, g.player.y); g.prospectors.push(enemy);
+  g.addItem('mercury', 1);
+  const saved = JSON.parse(g.createSaveText()), before = comparableSave(g);
+  const exit = g.level.stairsDown, at = exit.ty * g.level.w + exit.tx;
+  const cases = [
+    (s) => { s.areas.stage3.tiles[at] = g.STAIRS_DOWN; },
+    (s) => { s.areas.stage3.originalTiles[at] = g.FLOOR; },
+    (s) => { s.state.mercuryDiscovered = false; },
+    (s) => { delete s.state.mercuryDiscovered; },
+    (s) => { delete s.areas.stage3.prospectors[0].provoked; },
+    (s) => { s.areas.stage3.prospectors[0].provoked = 'yes'; },
+  ];
+  for (const change of cases) {
+    const invalid = structuredClone(saved); change(invalid);
+    assert.throws(() => g.loadSaveText(JSON.stringify(invalid)));
+    assert.deepEqual(comparableSave(g), before);
+  }
+});
+
+test('mouse and touch can mine rock beside a lift and still open that lift', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const { game: g, elements } = createGame(); g.enterLevel('stage3');
+    const lift = g.level.elevators[0], tx = lift.tx + 1, ty = lift.ty;
+    g.setTile(tx, ty, g.STONE);
+    g.player.x = g.camera.x = lift.x; g.player.y = g.camera.y = lift.y;
+    g.selectTool('pickaxe'); g.state.cooldown = 0;
+    // The left edge of the rock lies inside the nearby lift's click radius.
+    elements.game.dispatch('pointerdown', { pointerType, clientX: 657, clientY: 400 });
+    assert.equal(g.state.mode, 'playing', `${pointerType}: rock takes priority`);
+    assert.equal(g.getTile(tx, ty), g.FLOOR, `${pointerType}: the rock is mined`);
+    elements.game.dispatch('pointerdown', { pointerType, clientX: 640, clientY: 400 });
+    assert.equal(g.state.openStation, 'elevator', `${pointerType}: the lift remains usable`);
+  }
+});
+
+test('a v10 save without the item or an enhanced tool does not reveal the Forge enhancement', () => {
+  const old = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-covered-exits-active-v10.json'), 'utf8'));
+  old.inventory = old.inventory.map((cell) => cell && cell.item === 'mercury' ? null : cell);
+  old.storage.mercury = 0; old.equipment.sword.mercury = false;
+  const run = createGame({ autoStart: false, legacyTools: false }); run.game.loadSaveText(JSON.stringify(old));
+  assert.equal(run.game.state.mercuryDiscovered, false);
+  run.elements.resume.click(); run.game.enterLevel('special');
+  assert.equal(run.game.state.mercuryDiscovered, false, 'entering an area does not count as receiving an item');
+  run.game.enterLevel('home'); run.game.openStation('forge');
+  assert.equal(run.elements['forge-mercury'].classList.contains('is-hidden'), true);
+});
+
+test('the title-screen save summary does not reveal the hidden area name', () => {
+  const slot = createMemoryStorage(), run = createGame({ storage: slot });
+  run.game.enterLevel('special'); run.elements['pause-btn'].click();
+  assert.equal(run.game.saveToBrowser(), true);
+  const title = createGame({ storage: slot, autoStart: false });
+  assert.equal(title.elements['continue-save'].disabled, false);
+  assert.match(title.elements['menu-save-status'].textContent, /Saved in your current location/);
+  assert.doesNotMatch(title.elements['menu-save-status'].textContent, /secret|special|mercury/i);
+  title.elements['continue-save'].click();
+  assert.equal(title.game.level.id, 'special', 'the saved destination itself remains intact');
+});
+
+// Environmental exit formations, safe returns, and v11-to-v12 upgrades.
+test('every covered stair blends into a connected, floor-appropriate formation', () => {
+  const { game: g } = createGame();
+  const positions = {
+    stage1: [12, 30], stage2: [38, 37], stage3: [39, 36],
+    stage4: [42, 36], stage5: [42, 36], stage6: [42, 36], stage7: [40, 36],
+    stage8: [61, 42], stage9: [61, 41], stage10: [29, 7], stage11: [68, 13], stage12: [68, 37], stage13: [73, 43],
+  };
+  const shapes = new Set();
+  for (const [id, [x, y]] of Object.entries(positions)) {
+    if (g.level.id !== id) g.enterLevel(id);
+    const a = g.level, at = y * a.w + x, tile = a.tiles[at];
+    assert.deepEqual([a.stairsDown.tx, a.stairsDown.ty], [x, y], `${id}: stair stays put`);
+    const expected = id === 'stage9' || id === 'stage10' ? g.DARKSTONE : id === 'stage12' ? g.MOSSY_STONE : id === 'stage13' ? g.BASALT : g.STONE;
+    assert.equal(tile, expected, `${id}: ordinary material`);
+    assert.ok([[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy]) => a.tiles[(y+dy)*a.w+x+dx] === tile),
+      `${id}: the cover touches the same ordinary rock`);
+    const queue = [[x,y]], seen = new Set([`${x},${y}`]);
+    for (let i = 0; i < queue.length; i++) {
+      const [cx, cy] = queue[i];
+      for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const xx = cx+dx, yy = cy+dy, key = `${xx},${yy}`;
+        if (Math.abs(xx-x) > 4 || Math.abs(yy-y) > 4 || xx < 0 || yy < 0 || xx >= a.w || yy >= a.h || seen.has(key)) continue;
+        if (g.TILES[a.tiles[yy*a.w+xx]].solid) { seen.add(key); queue.push([xx,yy]); }
+      }
+    }
+    assert.ok(seen.size >= 6, `${id}: connected rock face, not an isolated block (${seen.size})`);
+    const silhouette = [];
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      silhouette.push(g.TILES[a.tiles[(y+dy)*a.w+x+dx]].solid ? 1 : 0);
+    }
+    shapes.add(silhouette.join(''));
+    const reachable = reachableWalkableTiles(g, a);
+    assert.ok(reachable.has(`${x},${y-1}`), `${id}: return tile is clear and connected`);
+    assertExitReachable(g, a);
+    assert.equal(a.elevators.length, 1, `${id}: arrival elevator is present`);
+  }
+  assert.ok(shapes.size >= 7, 'formations follow different rooms instead of stamping one shape on every floor');
+});
+
+test('the Titanium seam is part of the spiral wall and its return remains open', () => {
+  const { game: g, elements, step } = createGame();
+  g.enterLevel('stage7'); suppressNewEnemySpawns(g.level);
+  const area = g.level, seam = area.secretTile;
+  assert.equal(area.tiles[seam.ty * area.w + seam.tx], g.TITANIUM);
+  assert.equal(area.tiles[seam.ty * area.w + seam.tx - 1], g.TITANIUM, 'the matching vein adjoins the seam');
+  assert.ok(g.TILES[area.tiles[seam.ty * area.w + seam.tx - 2]].solid, 'the vein joins the spiral wall');
+  const reachable = reachableWalkableTiles(g, area);
+  assert.ok(reachable.has(`${seam.tx+1},${seam.ty}`));
+  assert.ok(reachable.has(`${seam.tx},${seam.ty-1}`));
+  aimPickaxeAt(g, { tx: seam.tx, ty: seam.ty, adjacentX: seam.tx+1, adjacentY: seam.ty });
+  g.equipment.pickaxe = g.makeTool('titanium', 'pickaxe');
+  for (let i = 0; i < g.pickaxeHits(g.TILES[g.TITANIUM]); i++) {
+    g.state.cooldown = 0;
+    elements.game.dispatch('pointerdown', { pointerType: 'mouse', clientX: g.pointer.x, clientY: g.pointer.y });
+  }
+  assert.equal(g.getTile(seam.tx, seam.ty), g.STAIRS_DOWN);
+  moveToStairs(g, step, seam); assert.equal(g.level.id, 'special');
+  moveToStairs(g, step, g.level.stairsUp); assert.equal(g.level, area);
+  assert.equal(g.getTile(seam.tx, seam.ty), g.TITANIUM, 'the secret seam still reseals normally');
+  assert.equal(g.isSolid(Math.floor(g.player.x/32), Math.floor(g.player.y/32)), false);
+});
+
+function returnHasRouteWithoutCrossingStair(game, area, blocked) {
+  const start = [Math.floor(game.player.x/32), Math.floor(game.player.y/32)];
+  const dest = `${Math.floor(area.spawn.x/32)},${Math.floor(area.spawn.y/32)}`;
+  const queue = [start], seen = new Set([start.join(',')]);
+  for (let i = 0; i < queue.length; i++) {
+    const [x,y] = queue[i];
+    for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const xx=x+dx, yy=y+dy, key=`${xx},${yy}`;
+      if (xx<0 || yy<0 || xx>=area.w || yy>=area.h || seen.has(key) || (xx===blocked.tx && yy===blocked.ty)) continue;
+      if (game.TILES[area.tiles[yy*area.w+xx]].solid || area.stalagmites.has(key)) continue;
+      seen.add(key); queue.push([xx,yy]);
+    }
+  }
+  return seen.has(dest);
+}
+
+test('returning from below leaves a walkable route away from every exit and secret seam', () => {
+  const { game: g } = createGame();
+  const ids = ['home', ...Array.from({ length: 13 }, (_, i) => `stage${i+1}`)];
+  for (const [i,id] of ids.entries()) {
+    if (g.level.id !== id) g.enterLevel(id);
+    g.equipment.pickaxe = g.makeTool('iron', 'pickaxe');
+    const exit = g.level.stairsDown; uncoverExit(g, exit);
+    const next = i === 0 ? 'stage1' : `stage${i+1}`;
+    g.enterLevel(next); g.enterLevel(id);
+    const a = g.level;
+    assert.equal(Math.floor(g.player.x/32), exit.tx, `${id}: arrival x`);
+    assert.equal(Math.floor(g.player.y/32), exit.ty-1, `${id}: arrival y`);
+    assert.equal(g.isSolid(exit.tx, exit.ty-1), false, `${id}: not embedded`);
+    assert.ok(returnHasRouteWithoutCrossingStair(g, a, exit), `${id}: can leave without walking back down`);
+  }
+  g.enterLevel('stage7'); g.enterLevel('special'); g.enterLevel('stage7');
+  assert.ok(returnHasRouteWithoutCrossingStair(g, g.level, g.level.secretTile), 'the other return is also safe');
+});
+
+test('genuine v11 saves gain safe exit formations without losing discoveries or progress', () => {
+  for (const variant of ['active','inactive']) {
+    const text = fs.readFileSync(path.join(__dirname, 'fixtures', `pre-camouflaged-exits-${variant}-v11.json`), 'utf8');
+    const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false });
+    assert.equal(old.version, 11); run.game.loadSaveText(text);
+    const g = run.game, now = JSON.parse(g.createSaveText()), area = g.levels.stage3;
+    assert.equal(now.version, 14); assert.equal(now.currentLevel, old.currentLevel);
+    assert.deepEqual(now.inventory, old.inventory); assert.deepEqual(now.equipment, old.equipment);
+    assert.deepEqual(now.storage, { ...old.storage, obsidian: 0, bone: 0 }); assert.deepEqual(now.melter, old.melter);
+    assert.deepEqual(now.areas.stage3.pickups, old.areas.stage3.pickups);
+    assert.deepEqual(now.areas.stage3.prospectors, old.areas.stage3.prospectors);
+    assert.deepEqual(now.areas.stage3.damage, old.areas.stage3.damage);
+    assert.equal(g.state.hp, old.state.hp); assert.equal(g.player.x, old.player.x); assert.equal(g.player.y, old.player.y);
+    const exit = area.stairsDown, at = exit.ty * area.w + exit.tx;
+    if (variant === 'active') {
+      assert.equal(area.tiles[at], g.STONE);
+      const changed = now.areas.stage3.tiles.filter((tile,i) => tile !== old.areas.stage3.tiles[i]).length;
+      assert.ok(changed >= 8, `new rock formation migrates around an undisturbed covered exit (${changed})`);
+      assertExitReachable(g, area);
+    } else {
+      assert.equal(area.tiles[at], g.STAIRS_DOWN);
+      assert.deepEqual(now.areas.stage3.tiles, old.areas.stage3.tiles, 'discovered exits keep their saved terrain');
+      assert.deepEqual(now.areas.stage3.originalTiles, old.areas.stage3.originalTiles);
+    }
+    const again = createGame({ autoStart: false, legacyTools: false }); again.game.loadSaveText(g.createSaveText());
+    assert.deepEqual(comparableSave(again.game), comparableSave(g), 'the migrated version resaves exactly');
+    run.elements.resume.click(); g.enterLevel('home'); g.enterLevel('stage3');
+    assert.equal(area.tiles[at], variant === 'active' ? g.STONE : g.STAIRS_DOWN);
+  }
+});
+
+test('v11 terrain upgrades never bury saved players, enemies, loot, routes or mined progress', () => {
+  const original = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-camouflaged-exits-active-v11.json'), 'utf8'));
+  const tx=40, ty=36, x=(tx+0.5)*32, y=(ty+0.5)*32, at=ty*60+tx;
+  assert.equal(original.areas.stage3.tiles[at], 0, 'the chosen pre-upgrade cell is open');
+  const template = createGame(); template.game.enterLevel('stage3');
+  template.game.spiders.push(template.game.makeSpider(x,y));
+  const spider = JSON.parse(template.game.createSaveText()).enemies.spiders[0];
+  const scenarios = {
+    player: (s) => { s.player.x=x; s.player.y=y; },
+    prospector: (s) => { s.areas.stage3.prospectors[0].x=x; s.areas.stage3.prospectors[0].y=y; },
+    enemy: (s) => { s.enemies.spiders.push(spider); },
+    groundLoot: (s) => { s.areas.stage3.pickups.push(savedPickup('gold',x,y)); },
+    flyingOrigin: (s) => { s.areas.stage3.pickups.push(savedPickup('gold',x,y,{phase:'flying',x:x+80})); },
+    flyingPosition: (s) => { s.areas.stage3.pickups.push(savedPickup('gold',x+80,y,{phase:'flying',x,y})); },
+    route: (s) => { s.areas.stage3.prospectors[0].oreTarget = { tx:tx+3,ty,tile:2,goalTx:tx,goalTy:ty,route:[{tx,ty}],routeIndex:0 }; },
+    minedProgress: (s) => { s.areas.stage3.originalTiles[at]=2; },
+    groundFormation: (s) => { s.areas.stage3.stalagmites.push(`${tx},${ty}`); s.areas.stage3.originalStalagmites.push(`${tx},${ty}`); },
+  };
+  for (const [name,change] of Object.entries(scenarios)) {
+    const saved = structuredClone(original); change(saved);
+    const run = createGame({ autoStart:false, legacyTools:false }); run.game.loadSaveText(JSON.stringify(saved));
+    const now = JSON.parse(run.game.createSaveText());
+    assert.deepEqual(now.areas.stage3.tiles, saved.areas.stage3.tiles, `${name}: live terrain remains unchanged`);
+    assert.deepEqual(now.areas.stage3.originalTiles, saved.areas.stage3.originalTiles, `${name}: reset terrain remains unchanged`);
+    assert.deepEqual(now.areas.stage3.pickups, saved.areas.stage3.pickups, `${name}: loot survives`);
+    assert.deepEqual(now.areas.stage3.prospectors, saved.areas.stage3.prospectors, `${name}: NPC state survives`);
+    const again = createGame({autoStart:false}); again.game.loadSaveText(run.game.createSaveText());
+    assert.deepEqual(comparableSave(again.game), comparableSave(run.game), `${name}: can resave`);
+  }
+});
+
+test('a genuine v11 Spiral save safely blends its Titanium seam into the wall', () => {
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-camouflaged-spiral-v11.json'), 'utf8');
+  const old = JSON.parse(text), run = createGame({ autoStart:false, legacyTools:false });
+  assert.equal(old.version, 11); assert.equal(old.currentLevel, 'stage7');
+  assert.equal(old.areas.stage7.tiles[36*72+36], 0, 'the old seam was isolated');
+  run.game.loadSaveText(text);
+  const g=run.game, area=g.level, seam=area.secretTile, now=JSON.parse(g.createSaveText());
+  assert.equal(g.getTile(36,36), g.TITANIUM); assert.equal(area.originalTiles[36*72+36], g.TITANIUM);
+  assert.ok(g.TILES[g.getTile(36,35)].solid); assert.equal(g.getTile(seam.tx,seam.ty), g.TITANIUM);
+  assert.deepEqual(now.areas.stage7.prospectors, old.areas.stage7.prospectors);
+  assert.deepEqual(now.inventory, old.inventory); assert.deepEqual(now.equipment, old.equipment);
+  assert.equal(now.state.hp, old.state.hp); assertExitReachable(g, area);
+  const again=createGame({autoStart:false}); again.game.loadSaveText(g.createSaveText());
+  assert.deepEqual(comparableSave(again.game), comparableSave(g));
+  run.elements.resume.click(); suppressNewEnemySpawns(area);
+  aimPickaxeAt(g,{tx:seam.tx,ty:seam.ty,adjacentX:seam.tx+1,adjacentY:seam.ty});
+  for(let i=0;i<g.pickaxeHits(g.TILES[g.TITANIUM]);i++){
+    g.state.cooldown=0;
+    run.elements.game.dispatch('pointerdown',{pointerType:'mouse',clientX:g.pointer.x,clientY:g.pointer.y});
+  }
+  assert.equal(g.getTile(seam.tx,seam.ty),g.STAIRS_DOWN);
+  moveToStairs(g,run.step,seam); assert.equal(g.level.id,'special');
+  moveToStairs(g,run.step,g.level.stairsUp); assert.equal(g.level,area);
+  assert.equal(g.getTile(seam.tx,seam.ty),g.TITANIUM);
+});
+
+test('a v11 seam upgrade yields to occupants, saved loot, routes and mined progress', () => {
+  const original=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','pre-camouflaged-spiral-v11.json'),'utf8'));
+  const tx=36,ty=36,x=(tx+.5)*32,y=(ty+.5)*32,at=ty*72+tx;
+  const scenarios={
+    player:(s)=>{s.player.x=x;s.player.y=y;},
+    prospector:(s)=>{s.areas.stage7.prospectors[0].x=x;s.areas.stage7.prospectors[0].y=y;},
+    loot:(s)=>{s.areas.stage7.pickups.push(savedPickup('gold',x,y));},
+    flyingOrigin:(s)=>{s.areas.stage7.pickups.push(savedPickup('gold',x,y,{phase:'flying',x:x+80}));},
+    route:(s)=>{s.areas.stage7.prospectors[0].oreTarget={tx:tx-2,ty,tile:2,goalTx:tx,goalTy:ty,route:[{tx,ty}],routeIndex:0};},
+    minedProgress:(s)=>{s.areas.stage7.originalTiles[at]=2;},
+  };
+  for(const [name,change] of Object.entries(scenarios)){
+    const saved=structuredClone(original);change(saved);
+    const run=createGame({autoStart:false,legacyTools:false});run.game.loadSaveText(JSON.stringify(saved));
+    const now=JSON.parse(run.game.createSaveText()), area=now.areas.stage7;
+    for(const cell of [35*72+36,36*72+36]){
+      assert.equal(area.tiles[cell],saved.areas.stage7.tiles[cell],`${name}: seam-side live terrain survives`);
+      assert.equal(area.originalTiles[cell],saved.areas.stage7.originalTiles[cell],`${name}: seam-side reset terrain survives`);
+    }
+    assert.deepEqual(area.pickups,saved.areas.stage7.pickups);
+    assert.deepEqual(area.prospectors,saved.areas.stage7.prospectors);
+    assert.equal(area.tiles[36*72+37],saved.areas.stage7.tiles[36*72+37]);
+    const again=createGame({autoStart:false});again.game.loadSaveText(run.game.createSaveText());
+    assert.deepEqual(comparableSave(again.game),comparableSave(run.game));
+  }
+});
+
+test('v11 terrain migration leaves live projectiles and a saved Warden encounter undisturbed', () => {
+  const active=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','pre-camouflaged-exits-active-v11.json'),'utf8'));
+  active.areas.stage3.dynamites.push({fromX:200,fromY:300,x:220,y:300,targetX:260,targetY:300,age:0.3,skeleton:false});
+  const run=createGame({autoStart:false});run.game.loadSaveText(JSON.stringify(active));
+  const now=JSON.parse(run.game.createSaveText());
+  assert.deepEqual(now.areas.stage3.tiles,active.areas.stage3.tiles);
+  assert.deepEqual(now.areas.stage3.originalTiles,active.areas.stage3.originalTiles);
+  assert.deepEqual(now.areas.stage3.dynamites,active.areas.stage3.dynamites);
+
+  // Upgrade a genuine older active encounter to the unchanged v11 data schema,
+  // then exercise the v11-to-v12 geometry transition with the boss still alive.
+  const old=fs.readFileSync(path.join(__dirname,'fixtures','pre-caverns-warden-v6.json'),'utf8');
+  const earlier=createGame({autoStart:false});earlier.game.loadSaveText(old);
+  const encounter=JSON.parse(earlier.game.createSaveText());
+  assert.equal(encounter.currentLevel,'stage10');assert.ok(encounter.warden);encounter.version=11;
+  const resumed=createGame({autoStart:false});resumed.game.loadSaveText(JSON.stringify(encounter));
+  const saved=JSON.parse(resumed.game.createSaveText());
+  assert.deepEqual(saved.warden,encounter.warden);
+  assert.deepEqual(saved.areas.stage10.tiles,encounter.areas.stage10.tiles);
+  assert.deepEqual(saved.areas.stage10.originalTiles,encounter.areas.stage10.originalTiles);
+});
+
+test('v11 migration rolls back a formation that would disconnect an existing route', () => {
+  const saved=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','pre-camouflaged-exits-active-v11.json'),'utf8'));
+  // Leave an open pocket reachable only through one proposed outcrop tile.
+  for(const [x,y] of [[41,35],[42,36],[41,37]]){
+    saved.areas.stage3.tiles[y*60+x]=2;saved.areas.stage3.originalTiles[y*60+x]=2;
+  }
+  saved.player.x=41.5*32;saved.player.y=36.5*32;
+  const run=createGame({autoStart:false});run.game.loadSaveText(JSON.stringify(saved));
+  const now=JSON.parse(run.game.createSaveText());
+  assert.deepEqual(now.areas.stage3.tiles,saved.areas.stage3.tiles,'no route is sealed');
+  assert.deepEqual(now.areas.stage3.originalTiles,saved.areas.stage3.originalTiles,'reset layout is rolled back too');
+  assert.ok(reachableWalkableTiles(run.game,run.game.level).has('41,36'));
+  const control=structuredClone(saved);
+  control.areas.stage3.tiles[36*60+42]=0;control.areas.stage3.originalTiles[36*60+42]=0;
+  const open=createGame({autoStart:false});open.game.loadSaveText(JSON.stringify(control));
+  const reopened=JSON.parse(open.game.createSaveText());
+  assert.notDeepEqual(reopened.areas.stage3.tiles,control.areas.stage3.tiles,'with an alternate route the upgrade can proceed');
+  assert.ok(reachableWalkableTiles(open.game,open.game.level).has('41,36'));
+});
+
+test('genuine v10 frontier exits gain a formation, unless its new terrain would bury a player', () => {
+  const old=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','pre-covered-exits-active-v10.json'),'utf8'));
+  assert.equal(old.version,10);
+  const run=createGame({autoStart:false});run.game.loadSaveText(JSON.stringify(old));
+  const g=run.game, now=JSON.parse(g.createSaveText()), exit=36*60+39;
+  assert.equal(now.areas.stage3.tiles[exit],g.STONE);
+  const expected=old.areas.stage3.tiles.slice();expected[exit]=g.STONE;
+  assertLegacyFormationOnly(g,'stage3',expected,now.areas.stage3.tiles);
+  assert.ok(now.areas.stage3.tiles.filter((t,i)=>t!==expected[i]).length>=8);
+  assert.deepEqual(now.inventory,old.inventory);assert.deepEqual(now.equipment,old.equipment);
+  const occupied=structuredClone(old);occupied.player.x=40.5*32;occupied.player.y=36.5*32;
+  const safe=createGame({autoStart:false});safe.game.loadSaveText(JSON.stringify(occupied));
+  const saved=JSON.parse(safe.game.createSaveText());
+  for(const field of ['tiles','originalTiles']){
+    const expectedMap=occupied.areas.stage3[field].slice();expectedMap[exit]=safe.game.STONE;
+    assert.deepEqual(saved.areas.stage3[field],expectedMap,`${field}: retain the old open room around the player`);
+  }
+  assert.equal(safe.game.isSolid(40,36),false);assert.equal(safe.game.player.x,occupied.player.x);
+});
+
+test('the Amethyst exit formation keeps its neighboring crystal on reachable ground', () => {
+  const {game:g}=createGame();g.enterLevel('stage11');
+  const crystal=g.level.decor.find((d)=>d.kind==='crystal' && d.x===73.5*32 && d.y===11.5*32);
+  assert.ok(crystal,'the original crystal remains in place');
+  assert.equal(g.isSolid(73,11),false);
+  assert.ok(reachableWalkableTiles(g,g.level).has('73,11'));
+});
+
+test('legacy Stalag formations remain ground-only and keep their large-slime routes', () => {
+  const old=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','pre-camouflaged-exits-inactive-v11.json'),'utf8'));
+  const run=createGame({autoStart:false});run.game.loadSaveText(JSON.stringify(old));
+  const g=run.game,a=g.levels.stage4,prior=old.areas.stage4;
+  assert.deepEqual([...a.stalagmites].sort(),prior.stalagmites.slice().sort());
+  assert.deepEqual([...a.originalStalagmites].sort(),prior.originalStalagmites.slice().sort());
+  for(const [field,formations] of [['tiles',a.stalagmites],['originalTiles',a.originalStalagmites]]){
+    for(const key of formations){const [x,y]=key.split(',').map(Number);assert.equal(a[field][y*a.w+x],g.FLOOR,`${key} stays on ground`);}
+  }
+  const oldArea={...a,tiles:Uint8Array.from(prior.tiles),stalagmites:new Set(prior.stalagmites)};
+  const before=reachableForRadius(g,oldArea,g.BALANCE.largeSlimeRadius);
+  const after=reachableForRadius(g,a,g.BALANCE.largeSlimeRadius);
+  for(const [cx,cy] of [[8,8],[24,8],[44,10],[51,23],[32,22],[13,23],[18,37],[40,36]]){
+    const reaches=(set)=>[...set].some((key)=>{const [x,y]=key.split(',').map(Number);return Math.abs(x-cx)<=4&&Math.abs(y-cy)<=3;});
+    if(reaches(before))assert.ok(reaches(after),`large slimes retain access to ${cx},${cy}`);
+  }
+});
+
+test('a previously revealed seam stays open during migration and blends in again after returning', () => {
+  const old=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','pre-camouflaged-spiral-v11.json'),'utf8'));
+  const seam=36*72+37;old.areas.stage7.tiles[seam]=5;
+  const run=createGame({autoStart:false});run.game.loadSaveText(JSON.stringify(old));
+  const g=run.game,a=g.level;
+  assert.equal(a.tiles[seam],g.STAIRS_DOWN,'the live discovery is not reversed');
+  assert.equal(a.originalTiles[seam],g.TITANIUM,'the ordinary reset baseline is unchanged');
+  assert.equal(g.getTile(36,36),g.TITANIUM,'the neighboring vein can be improved independently');
+  const again=createGame({autoStart:false});again.game.loadSaveText(g.createSaveText());
+  assert.equal(again.game.getTile(37,36),again.game.STAIRS_DOWN);
+  run.elements.resume.click();g.enterLevel('special');g.enterLevel('stage7');
+  assert.equal(g.getTile(37,36),g.TITANIUM);assert.equal(g.getTile(36,36),g.TITANIUM);
+});
+
+// v13: Home is open and lifts serve every arrival staircase.
+test('a new run has no Home Stone and can walk downstairs without a tool', () => {
+  const run = createGame({ legacyTools: false }), g = run.game, home = g.level;
+  assert.equal(g.equipment.pickaxe, null); assert.equal(g.equipment.sword, null);
+  assert.equal(g.storage.stone, 6, 'starting resources remain available');
+  assert.equal([...home.tiles].filter((t) => t === g.STONE).length, 0);
+  assert.equal([...home.originalTiles].filter((t) => t === g.STONE).length, 0);
+  assert.equal(g.getTile(home.stairsDown.tx, home.stairsDown.ty), g.STAIRS_DOWN);
+  const reachable = reachableWalkableTiles(g, home);
+  for (const station of home.stations) {
+    assert.ok(reachable.has(`${Math.floor(station.x / 32)},${Math.floor(station.y / 32)}`), `${station.kind} is accessible`);
+  }
+  assert.ok(reachable.has(`${home.elevators[0].tx},${home.elevators[0].ty}`));
+  const event = { code: 'KeyS', target: { tagName: 'BODY' }, preventDefault: noop };
+  run.listeners.keydown[0](event);
+  for (let i = 0; i < 40 && g.level.id === 'home'; i++) run.step(1);
+  run.listeners.keyup[0](event);
+  assert.equal(g.level.id, 'stage1', 'walking onto the open stairs enters Cave Entrance');
+  assert.equal(g.level.elevators.length, 1, 'the first arrival has a lift');
+  g.enterLevel('home');
+  assert.equal(home.tiles.includes(g.STONE), false, 're-entry does not respawn Home rock');
+  assert.equal(g.getTile(home.stairsDown.tx, home.stairsDown.ty), g.STAIRS_DOWN);
+});
+
+test('Stage 7 can reactivate nearby elevators and travel between visited floors', () => {
+  const run = createGame(), g = run.game, e = run.elements;
+  g.enterLevel('stage6');
+  assert.equal(g.useElevator(g.level.elevators[0]), true);
+  assert.equal(e['elevator-activate'].disabled, true);
+  assert.equal(g.activateElevator(), false, 'visiting Stage 6 is not enough');
+  assert.equal(g.travelByElevator('home'), false, 'offline lifts cannot travel');
+  g.closeStation(); g.enterLevel('stage7');
+  run.listeners.keydown[0]({ code: 'KeyF', target: { tagName: 'BODY' }, preventDefault: noop });
+  assert.equal(g.state.openStation, 'elevator', 'Stage 7 lift is reachable from the normal spawn');
+  assert.equal(e['elevator-activate'].disabled, false);
+  assert.equal(g.activateElevator(), true);
+  assert.equal(g.travelByElevator('stage8'), false, 'an unvisited floor stays locked');
+  assert.equal(g.travelByElevator('stage6'), true);
+  assert.equal(g.level.id, 'stage6');
+  assert.equal(g.useElevator(g.level.elevators[0]), true);
+  assert.equal(g.travelByElevator('stage7'), true, 'floor-to-floor travel works');
+  assert.equal(g.useElevator(g.level.elevators[0]), true);
+  assert.equal(g.travelByElevator('home'), true);
+  const again = createGame({ autoStart: false }); again.game.loadSaveText(g.createSaveText());
+  assert.equal(again.game.state.elevatorUnlocked, true);
+  assert.equal(again.game.levels.stage6.elevators.length, 1);
+  assert.equal(again.game.levels.stage7.elevators.length, 1);
+});
+
+test('the unlisted area has an exit lift but is never an elevator destination', () => {
+  const run = createGame({ legacyTools: false }), g = run.game, e = run.elements;
+  g.enterLevel('stage7'); g.openStation('elevator'); assert.equal(g.activateElevator(), true); g.closeStation();
+  g.enterLevel('special');
+  assert.equal(g.level.elevators.length, 1);
+  assert.equal(g.useElevator(g.level.elevators[0]), true);
+  const labels = e['elevator-floors'].children.map((b) => `${b.textContent} ${b.attributes['aria-label']}`);
+  assert.equal(labels.length, 15, 'only Home and the fourteen ordinary floors are listed');
+  assert.ok(labels.every((label) => !/secret|special|mercury/i.test(label)));
+  assert.equal(g.travelByElevator('special'), false);
+  assert.equal(g.travelByElevator('home'), true, 'the unlisted area can be exited by elevator');
+  assert.equal(g.state.mercuryDiscovered, false);
+  assert.equal(g.useElevator(g.level.elevators[0]), true);
+  assert.equal(g.travelByElevator('special'), false, 'visiting does not advertise or unlock it as a destination');
+  assert.ok(e['elevator-floors'].children.every((b) => !/secret|special|mercury/i.test(b.textContent)));
+});
+
+for (const variant of ['home', 'active', 'unlocked']) {
+  test(`a genuine v12 ${variant} save removes only Home Stone and restores arrival elevators`, () => {
+    const text = fs.readFileSync(path.join(__dirname, 'fixtures', `pre-arrival-elevators-${variant}-v12.json`), 'utf8');
+    const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false });
+    assert.equal(old.version, 12); assert.ok(old.areas.home.tiles.includes(2), 'fixture has the former Home outcrop');
+    run.game.loadSaveText(text);
+    const g = run.game, now = JSON.parse(g.createSaveText()), expected = structuredClone(old);
+    expected.version = 14; expected.savedAt = now.savedAt;
+    expected.storage.obsidian = expected.storage.bone = 0;
+    for (const field of ['tiles', 'originalTiles']) {
+      expected.areas.home[field] = expected.areas.home[field].map((tile) => tile === g.STONE ? g.FLOOR : tile);
+      expected.areas.home[field][9 * 27 + 9] = g.STAIRS_DOWN;
+    }
+    assert.deepEqual(now, expected, 'inventory, storage, drops, enemies, equipment and all other progress are unchanged');
+    for (const [id, area] of Object.entries(g.levels)) {
+      if (!area) continue;
+      const stair = id === 'home' ? area.stairsDown : area.stairsUp, lift = area.elevators[0];
+      assert.equal(area.elevators.length, 1, id);
+      assert.equal(Math.abs(lift.tx - stair.tx) + Math.abs(lift.ty - stair.ty), 1, `${id}: arrival lift`);
+      assert.equal(g.TILES[area.tiles[lift.ty * area.w + lift.tx]].solid, false, id);
+      assert.equal(g.TILES[area.originalTiles[lift.ty * area.w + lift.tx]].solid, false, `${id}: reset tile`);
+    }
+    const again = createGame({ autoStart: false, legacyTools: false });
+    again.game.loadSaveText(g.createSaveText());
+    assert.deepEqual(comparableSave(again.game), comparableSave(g), 'v13 round trip preserves the migration');
+  });
+}
+
+test('Home stays clear and all saved areas receive lifts across genuine v1–v11 migrations', () => {
+  const fixtures = ['pre-stage6-v1.json', 'pre-elevator-v2.json', 'pre-haunted-v3.json', 'pre-depths-v4.json',
+    'pre-warden-depths-v5.json', 'pre-caverns-victory-v6.json', 'pre-ancient-temple-v7.json',
+    'pre-basalt-mine-active-v8.json', 'pre-crafting-tools-active-v9.json', 'pre-covered-exits-active-v10.json',
+    'pre-camouflaged-spiral-v11.json'];
+  for (const fixture of fixtures) {
+    const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+    g.loadSaveText(fs.readFileSync(path.join(__dirname, 'fixtures', fixture), 'utf8'));
+    const home = g.levels.home, at = home.stairsDown.ty * home.w + home.stairsDown.tx;
+    assert.equal(home.tiles.includes(g.STONE), false, fixture);
+    assert.equal(home.originalTiles.includes(g.STONE), false, fixture);
+    assert.equal(home.tiles[at], g.STAIRS_DOWN, fixture);
+    assert.equal(home.originalTiles[at], g.STAIRS_DOWN, fixture);
+    for (const [id, area] of Object.entries(g.levels)) if (area) assert.equal(area.elevators.length, 1, `${fixture}: ${id}`);
+  }
+});
+
+test('a v12 save with blocked arrival neighbors gets a safe lift without terrain changes', () => {
+  const old = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-arrival-elevators-unlocked-v12.json'), 'utf8'));
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  const area = old.areas.stage7, width = 72, sx = 66, sy = 36;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const at = (sy + dy) * width + sx + dx;
+    area.tiles[at] = area.originalTiles[at] = g.STONE;
+  }
+  g.loadSaveText(JSON.stringify(old));
+  const saved = JSON.parse(g.createSaveText());
+  assert.deepEqual(saved.areas.stage7, old.areas.stage7, 'placing a lift never replaces saved terrain');
+  const stage = g.levels.stage7, lift = stage.elevators[0], distance = Math.abs(lift.tx - sx) + Math.abs(lift.ty - sy);
+  assert.ok(distance > 1 && distance <= 3, 'fallback is still nearby');
+  assert.equal(g.TILES[stage.tiles[lift.ty * stage.w + lift.tx]].solid, false);
+  assert.ok(reachableForRadius(g, stage, g.BALANCE.playerRadius).has(`${lift.tx},${lift.ty}`));
+  run.elements.resume.click(); g.openStation('elevator');
+  assert.equal(g.travelByElevator('stage7'), true);
+  assert.equal(g.isSolid(Math.floor(g.player.x / 32), Math.floor(g.player.y / 32)), false, 'arrival is safe after reset');
+  const landing = g.level.elevators[0];
+  assert.equal(g.player.x, landing.x); assert.equal(g.player.y, landing.y);
+  run.step(20); assert.equal(g.level.id, 'stage7', 'landing does not accidentally trigger a staircase');
+});
+
+test('a malformed v12 Home is validated before cleanup and leaves the current run untouched', () => {
+  const run = createGame(), before = comparableSave(run.game);
+  const invalid = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-arrival-elevators-home-v12.json'), 'utf8'));
+  const badExit = structuredClone(invalid); badExit.areas.home.tiles[9 * 27 + 9] = run.game.FLOOR;
+  const buriedPlayer = structuredClone(invalid);
+  buriedPlayer.player.x = 9.5 * 32; buriedPlayer.player.y = 9.5 * 32;
+  for (const malformed of [badExit, buriedPlayer]) {
+    assert.throws(() => run.game.loadSaveText(JSON.stringify(malformed)));
+    assert.deepEqual(comparableSave(run.game), before);
+  }
+});
+
+test('a legacy lift does not choose an isolated stair neighbor or trap elevator arrivals', () => {
+  const old = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-arrival-elevators-unlocked-v12.json'), 'utf8'));
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game, area = old.areas.stage7;
+  // Leave the eastern neighbor walkable but isolate it and the up stair from
+  // the regular spawn. This is a valid saved layout, not a generated one.
+  for (const [x, y] of [[65,36], [66,35], [66,37], [68,36], [67,35], [67,37]]) {
+    area.tiles[y * 72 + x] = area.originalTiles[y * 72 + x] = g.STONE;
+  }
+  g.loadSaveText(JSON.stringify(old));
+  const stage = g.levels.stage7, lift = stage.elevators[0];
+  assert.notDeepEqual([lift.tx, lift.ty], [67,36], 'an open but isolated neighbor is not a landing');
+  assert.ok(reachableForRadius(g, stage, g.BALANCE.playerRadius).has(`${lift.tx},${lift.ty}`));
+  assert.deepEqual(JSON.parse(g.createSaveText()).areas.stage7, old.areas.stage7);
+  run.elements.resume.click(); g.openStation('elevator'); assert.equal(g.travelByElevator('stage7'), true);
+  assert.ok(reachableForRadius(g, g.level, g.BALANCE.playerRadius).has(`${Math.floor(g.player.x/32)},${Math.floor(g.player.y/32)}`));
+});
+
+test('mouse and touch can hit an enemy standing in front of an elevator', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const { game: g, elements } = createGame(); g.enterLevel('stage3');
+    const lift = g.level.elevators[0];
+    g.player.x = g.camera.x = lift.x - 32; g.player.y = g.camera.y = lift.y;
+    const enemy = g.makeSlime(lift.x, lift.y, false); g.slimes.push(enemy);
+    g.selectTool('sword'); g.state.cooldown = 0;
+    const uses = g.equipment.sword.durability;
+    elements.game.dispatch('pointerdown', { pointerType, clientX: 672, clientY: 400 });
+    assert.equal(g.state.mode, 'playing', `${pointerType}: fighting takes priority over the lift`);
+    assert.equal(enemy.hp, enemy.maxHp - 10, `${pointerType}: the enemy is hit`);
+    assert.equal(g.equipment.sword.durability, uses - 1, 'one hit spends one sword use');
+    g.slimes.length = 0;
+    elements.game.dispatch('pointerdown', { pointerType, clientX: 672, clientY: 400 });
+    assert.equal(g.state.openStation, 'elevator', `${pointerType}: the empty lift still opens`);
+  }
+});
+
+// Stage 14: new resources, asymmetric tool recipes, and the former terminal
+// floor's carefully targeted save migration.
+test('Stage 13 conceals a natural exit and walking through it reaches Steaming Stones and its lift', () => {
+  const run = newToolRun(), g = run.game, e = run.elements;
+  g.equipment.pickaxe = g.makeTool('iron', 'pickaxe');
+  g.enterLevel('stage7'); g.openStation('elevator'); assert.equal(g.activateElevator(), true); g.closeStation();
+  g.enterLevel('stage13'); suppressNewEnemySpawns(g.level);
+  const mine = g.level, exit = mine.stairsDown, at = exit.ty * mine.w + exit.tx;
+  assert.deepEqual([exit.tx, exit.ty], [73, 43]);
+  assert.equal(mine.downTarget, 'stage14'); assert.equal(mine.tiles[at], g.BASALT);
+  assert.equal(mine.originalTiles[at], g.BASALT); assertExitReachable(g, mine);
+  const solidNeighbors = [[-1,0],[1,0],[0,1]].filter(([dx,dy]) => g.TILES[mine.tiles[(exit.ty+dy)*mine.w+exit.tx+dx]].solid);
+  assert.equal(solidNeighbors.length, 3, 'the cover is part of the gallery wall');
+  assert.equal(mine.tiles[at-1], g.BASALT); assert.equal(mine.tiles[at+1], g.BASALT, 'the cover blends into a Basalt vein');
+  aimPickaxeAt(g, { tx: exit.tx, ty: exit.ty, adjacentX: exit.tx, adjacentY: exit.ty - 1 });
+  g.state.cooldown = 0; g.state.transitionLock = 0;
+  e.game.dispatch('pointerdown', { pointerType: 'mouse', clientX: g.pointer.x, clientY: g.pointer.y });
+  assert.equal(mine.tiles[at], g.STAIRS_DOWN); assert.equal(mine.originalTiles[at], g.STAIRS_DOWN);
+  const key = { code: 'KeyS', target: { tagName: 'BODY' }, preventDefault: noop };
+  run.listeners.keydown[0](key);
+  for (let i = 0; i < 20 && g.level.id === 'stage13'; i++) run.step(1);
+  run.listeners.keyup[0](key);
+  assert.equal(g.level.id, 'stage14', 'walking, rather than a debug transition, enters the new floor');
+  assert.equal(g.level.name, 'Steaming Stones');
+  assert.equal(e['area-kicker'].textContent, 'Stage 14');
+  assert.equal(e['area-subtitle'].textContent, 'The walls here are warmed by an unseen source');
+  assert.equal(g.level.upTarget, 'stage13'); assert.equal(g.level.downTarget, null);
+  assert.equal(g.level.elevators.length, 1);
+  const lift = g.level.elevators[0], up = g.level.stairsUp;
+  assert.equal(Math.abs(lift.tx-up.tx)+Math.abs(lift.ty-up.ty), 1);
+  assert.ok(reachableWalkableTiles(g, g.level).has(`${lift.tx},${lift.ty}`));
+  g.openStation('elevator'); assert.equal(g.travelByElevator('home'), true);
+  g.openStation('elevator');
+  assert.equal(e['elevator-floors'].children[14].disabled, false, 'visited Stage 14 is selectable');
+  assert.match(e['elevator-floors'].children[14].attributes['aria-label'], /Steaming Stones/);
+  assert.equal(g.travelByElevator('stage14'), true);
+  g.enterLevel('stage13');
+  assert.equal(mine.tiles[at], g.STAIRS_DOWN, 'the discovered exit stays open after re-entry');
+  assert.ok(returnHasRouteWithoutCrossingStair(g, mine, exit), 'returning from below is not a trap');
+  g.respawnAtBase(); g.enterLevel('stage13');
+  assert.equal(mine.tiles[at], g.STAIRS_DOWN, 'death does not re-cover the exit');
+});
+
+test('Steaming Stones always provides reachable Basalt, Gold, Obsidian and Bone with no unrelated ore', () => {
+  const run = createGame(), g = run.game;
+  for (const value of [0, 0.25, 0.5, 0.999999]) {
+    run.math.random = () => value;
+    const area = g.buildStage14(), reachable = reachableWalkableTiles(g, area);
+    assert.equal(area.tiles.includes(g.MERCURY), false);
+    for (const other of [g.STONE, g.IRON, g.SILVER, g.DIAMOND, g.MOSSY_STONE]) assert.equal(area.tiles.includes(other), false);
+    for (const tile of [g.BASALT, g.GOLD, g.OBSIDIAN, g.BONE]) {
+      let accessible = 0;
+      for (let i = 0; i < area.tiles.length; i++) {
+        if (area.tiles[i] !== tile) continue;
+        const x = i % area.w, y = Math.floor(i / area.w);
+        if ([[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy]) => reachable.has(`${x+dx},${y+dy}`))) accessible++;
+      }
+      assert.ok(accessible >= 6, `seed ${value}: ${tile} has ${accessible} accessible deposits`);
+    }
+    for (const [x,y] of [[8,9],[27,10],[48,8],[68,13],[64,30],[43,27],[23,28],[10,43],[31,45],[53,45],[72,46]]) {
+      assert.ok(reachable.has(`${x},${y}`), `connected chamber ${x},${y}`);
+    }
+    assert.ok(area.decor.some((d) => d.kind === 'steam'));
+    for (const d of area.decor.filter((d) => d.kind === 'steam')) {
+      assert.equal(area.tiles[Math.floor(d.y/32)*area.w+Math.floor(d.x/32)], g.FLOOR);
+    }
+  }
+});
+
+test('Steaming Stones naturally spawns only Skeleton Prospectors, preserving their eight-second bombs', () => {
+  const run = newToolRun(), g = run.game;
+  let seed = 17351; run.math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  g.enterLevel('stage14'); g.state.invuln = 999; g.level.prospectorTimer = 0;
+  run.step(100);
+  assert.ok(g.prospectors.length > 0);
+  for (const p of g.prospectors) {
+    assert.equal(p.skeleton, true); assert.equal(p.maxHp, 420); assert.equal(p.speed, 90);
+  }
+  for (const enemies of [g.slimes, g.moles, g.spiders, g.golems, g.ghosts, g.graveDiggers, g.infectedSkeletons]) assert.equal(enemies.length, 0);
+  const p = g.prospectors[0]; p.provoked = true; p.throwCd = 0;
+  g.player.x = p.x - 48; g.player.y = p.y;
+  run.step(1);
+  assert.equal(g.dynamites.at(-1).skeleton, true);
+  assert.ok(p.throwCd > 7.9 && p.throwCd <= 8);
+});
+
+test('new Stage 14 deposits work with mouse, touch and Space, then collect, store and reset', () => {
+  for (const [tileName, item] of [['BASALT','basalt'], ['GOLD','gold'], ['OBSIDIAN','obsidian'], ['BONE','bone']]) {
+    const run = newToolRun(), g = run.game, e = run.elements;
+    g.enterLevel('stage14'); suppressNewEnemySpawns(g.level);
+    g.equipment.pickaxe = g.makeTool('iron', 'pickaxe');
+    const area = g.level, ore = findReachableOre(g, g[tileName]);
+    const hits = g.pickaxeHits(g.TILES[g[tileName]]); aimPickaxeAt(g, ore);
+    for (let i = 0; i < hits; i++) {
+      g.state.cooldown = 0;
+      if (i % 3 === 0) e.game.dispatch('pointerdown', { pointerType: 'mouse', clientX: g.pointer.x, clientY: g.pointer.y });
+      else if (i % 3 === 1) run.listeners.keydown[0]({ code: 'Space', target: { tagName: 'BODY' }, preventDefault: noop });
+      else e.game.dispatch('pointerdown', { pointerType: 'touch', clientX: g.pointer.x, clientY: g.pointer.y });
+      if (i < hits - 1) assert.equal(g.equipment.pickaxe.durability, 55, 'a partial crack is free');
+    }
+    assert.equal(g.getTile(ore.tx, ore.ty), g.FLOOR); assert.equal(g.equipment.pickaxe.durability, 54);
+    assert.ok(g.pickups.some((p) => p.item === item && p.source === 'mining'));
+    run.step(30); const amount = g.countItem(item); assert.ok(amount >= 1);
+    g.enterLevel('home'); g.openStation('storage'); assert.equal(g.depositToStorage(item, amount), amount); g.closeStation();
+    g.enterLevel('stage14');
+    assert.equal(g.level, area); assert.equal(g.getTile(ore.tx, ore.ty), g[tileName]);
+    assert.equal(g.storage[item], amount); assert.equal(g.level.damage.size, 0);
+    g.respawnAtBase(); assert.equal(g.storage[item], amount, 'deposits survive death');
+  }
+});
+
+test('the Obsidian Pickaxe is exactly one hit faster than Titanium on every mineable tile, minimum one', () => {
+  const { game: g } = newToolRun(); g.enterLevel('stage14');
+  const pick = g.makeTool('obsidian', 'pickaxe'); assert.equal(pick.item, 'obsidianPickaxe'); assert.equal(pick.durability, 75);
+  for (const [tile, def] of Object.entries(g.TILES)) {
+    if (!def.hits) continue;
+    g.equipment.pickaxe = g.makeTool('titanium', 'pickaxe'); const titanium = g.pickaxeHits(def);
+    g.equipment.pickaxe = g.makeTool('obsidian', 'pickaxe'); const obsidian = g.pickaxeHits(def);
+    assert.equal(obsidian, Math.max(1, titanium - 1), `tile ${tile}`);
+  }
+  for (const tile of [g.STONE, g.GOLD, g.OBSIDIAN, g.DIAMOND, g.TITANIUM]) {
+    g.equipment.pickaxe = g.makeTool('obsidian', 'pickaxe');
+    const hits = g.pickaxeHits(g.TILES[tile]); mine(g, tile);
+    for (let i = 1; i < hits; i++) { assert.equal(g.getTile(6, 5), tile); g.state.cooldown = 0; g.swing(); }
+    assert.equal(g.getTile(6, 5), g.FLOOR); assert.equal(g.equipment.pickaxe.durability, 74);
+    g.pickups.length = 0;
+  }
+  g.equipment.pickaxe = g.makeTool('obsidian', 'pickaxe');
+  for (let i = 0; i < 75; i++) { mine(g, g.BASALT); g.pickups.length = 0; }
+  assert.equal(g.equipment.pickaxe, null, 'the 75th block works and breaks the pickaxe');
+});
+
+test('Forge recipes produce only the requested new tools and preserve old serialized keys and renamed labels', () => {
+  const { game: g, elements: e } = newToolRun();
+  for (const [key, name] of [['stoneSword','Stone Club'], ['ironSword','Iron Rapier'], ['silverSword','Silver Saber'],
+    ['copperSword','Copper Sword'], ['titaniumSword','Titanium Sword'], ['boneDagger','Bone Dagger'], ['obsidianPickaxe','Obsidian Pickaxe']]) {
+    assert.equal(g.ITEMS[key].name, name);
+  }
+  assert.equal(Object.hasOwn(g.ITEMS, 'bonePickaxe'), false); assert.equal(Object.hasOwn(g.ITEMS, 'obsidianSword'), false);
+  assert.equal(g.makeTool('bone', 'pickaxe'), null); assert.equal(g.makeTool('obsidian', 'sword'), null);
+  g.addItem('bone', 3); g.addItem('obsidian', 3); g.openStation('forge');
+  const rows = e['forge-recipes'].children, obsidian = rows[5], bone = rows[6];
+  assert.equal(obsidian.children.length, 2); assert.equal(bone.children.length, 2);
+  assert.match(obsidian.children[0].children[2].textContent, /one fewer hit than Titanium/i);
+  assert.match(bone.children[0].children[2].textContent, /two Iron-strength hits for one use/i);
+  assert.equal(obsidian.children[1].attributes['aria-label'], 'Craft Obsidian Pickaxe');
+  assert.equal(bone.children[1].attributes['aria-label'], 'Craft Bone Dagger');
+  assert.equal(rows[0].children[2].attributes['aria-label'], 'Craft Stone Club');
+  assert.equal(rows[2].children[2].attributes['aria-label'], 'Craft Iron Rapier');
+  assert.equal(rows[3].children[2].attributes['aria-label'], 'Craft Silver Saber');
+  assert.equal(g.craftTool('bone', 'pickaxe'), false); assert.equal(g.craftTool('obsidian', 'sword'), false);
+  assert.equal(g.countItem('bone'), 3); assert.equal(g.countItem('obsidian'), 3);
+  obsidian.children[1].click(); bone.children[1].click();
+  assert.equal(g.countItem('bone'), 0); assert.equal(g.countItem('obsidian'), 0);
+  assert.equal(g.countItem('boneDagger'), 1); assert.equal(g.countItem('obsidianPickaxe'), 1);
+  assert.match(e['forge-hint'].textContent, /Bone Dagger/);
+  g.closeStation(); equipCrafted(g, 'boneDagger'); equipCrafted(g, 'obsidianPickaxe');
+  assert.equal(g.equipment.sword.durability, 55); assert.equal(g.equipment.pickaxe.durability, 75);
+  g.openInventory(); assert.match(e['equip-sword'].textContent, /Bone Dagger/); assert.match(e['equip-pickaxe'].textContent, /Obsidian Pickaxe/);
+});
+
+test('new tool crafting remains atomic when ingredients are insufficient or a full bag cannot hold the output', () => {
+  for (const [material, kind] of [['bone','sword'], ['obsidian','pickaxe']]) {
+    const { game: g } = newToolRun();
+    g.addItem(material, 2); g.openStation('forge'); assert.equal(g.craftTool(material, kind), false);
+    assert.equal(g.countItem(material), 2); g.closeStation();
+    g.addItem(material, 2); g.addItem('stone', 19 * 99);
+    assert.equal(g.inventory.filter(Boolean).length, 20); g.openStation('forge');
+    assert.equal(g.craftTool(material, kind), false); assert.equal(g.countItem(material), 4);
+    g.removeItem(material, 1);
+    assert.equal(g.craftTool(material, kind), true, 'consuming the last ingredients opens a slot');
+    assert.equal(g.countItem(material), 0);
+  }
+});
+
+test('Bone Dagger deals two Iron-strength hits for one use on mouse, touch and Space, with free misses', () => {
+  const run = newToolRun(), g = run.game, e = run.elements;
+  g.enterLevel('stage14'); suppressNewEnemySpawns(g.level);
+  g.player.x = g.camera.x = 27.5 * 32; g.player.y = g.camera.y = 10.5 * 32;
+  const enemy = g.makeProspector(g.player.x + 45, g.player.y, true); enemy.speed = 0; g.prospectors.push(enemy);
+  g.equipment.sword = g.makeTool('bone', 'sword'); g.selectTool('sword');
+  const x = 685, y = 400;
+  g.state.cooldown = 0; e.game.dispatch('pointerdown', { pointerType: 'mouse', clientX: x, clientY: y });
+  assert.equal(enemy.hp, 360); assert.equal(g.equipment.sword.durability, 54);
+  g.state.cooldown = 0; e.game.dispatch('pointerdown', { pointerType: 'touch', clientX: x, clientY: y });
+  assert.equal(enemy.hp, 300); assert.equal(g.equipment.sword.durability, 53);
+  g.state.cooldown = 0; run.listeners.keydown[0]({ code: 'Space', target: { tagName: 'BODY' }, preventDefault: noop });
+  assert.equal(enemy.hp, 240); assert.equal(g.equipment.sword.durability, 52);
+  g.pointer.x = 590; g.pointer.y = 400; g.state.cooldown = 0; g.swing();
+  assert.equal(enemy.hp, 240); assert.equal(g.equipment.sword.durability, 52, 'misses cost nothing');
+  g.equipment.sword = g.makeTool('iron', 'sword'); g.pointer.x = x; g.state.cooldown = 0; g.swing();
+  assert.equal(enemy.hp, 210); assert.equal(g.equipment.sword.durability, 54, 'Iron still hits once');
+});
+
+test('Bone Dagger spends one use for multiple targets, respects poison and Void bonuses, and breaks on its 55th hit', () => {
+  const run = newToolRun(), g = run.game;
+  g.enterLevel('stage14'); suppressNewEnemySpawns(g.level);
+  g.player.x = g.camera.x = 27.5 * 32; g.player.y = g.camera.y = 10.5 * 32;
+  const p = g.makeProspector(g.player.x + 45, g.player.y, true), ghost = g.makeGhost(g.player.x + 42, g.player.y);
+  g.prospectors.push(p); g.ghosts.push(ghost); g.equipment.sword = g.makeTool('bone', 'sword', true);
+  g.state.mercuryDiscovered = true; g.state.voidPowerTime = 1;
+  g.pointer.inside = true; g.pointer.x = 685; g.pointer.y = 400; g.selectTool('sword'); g.state.cooldown = 0; g.swing();
+  assert.equal(p.hp, 420 - 90); assert.equal(ghost.hp, 175 - 90);
+  assert.ok(p.poisonTime >= 4 && p.poisonTime <= 8); assert.equal(ghost.poisonTime, 0);
+  assert.equal(g.equipment.sword.durability, 64, 'both strikes and both targets cost one enhanced use');
+  g.ghosts.length = 0; g.state.voidPowerTime = 0; p.hp = p.maxHp = 100000;
+  g.equipment.sword = g.makeTool('bone', 'sword');
+  for (let i = 0; i < 55; i++) { g.state.cooldown = 0; g.swing(); }
+  assert.equal(p.hp, 100000 - 55 * 60); assert.equal(g.equipment.sword, null);
+});
+
+for (const variant of ['active', 'inactive', 'opened']) {
+  test(`genuine v13 ${variant} Ancient Mine save migrates without losing terrain, equipment, actors or loot`, () => {
+    const text = fs.readFileSync(path.join(__dirname, 'fixtures', `pre-steaming-${variant}-v13.json`), 'utf8');
+    const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false });
+    assert.equal(old.version, 13); run.game.loadSaveText(text);
+    const g = run.game, now = JSON.parse(g.createSaveText()), expected = structuredClone(old);
+    expected.version = 14; expected.savedAt = now.savedAt; expected.storage.obsidian = expected.storage.bone = 0;
+    const at = 43 * 82 + 73;
+    if (variant === 'opened') expected.areas.stage13.tiles[at] = expected.areas.stage13.originalTiles[at] = g.STAIRS_DOWN;
+    assert.deepEqual(now, expected, 'only new empty resources, version and an already-mined exit can change');
+    assert.equal(g.ITEMS[old.equipment.sword.item].name, 'Iron Rapier');
+    assert.equal(g.ITEMS[old.inventory.find((cell) => cell?.item === 'stoneSword').item].name, 'Stone Club');
+    assert.equal(g.ITEMS[old.inventory.find((cell) => cell?.item === 'silverSword').item].name, 'Silver Saber');
+    assert.match(run.elements.bag.children[0].title, /Stone Club/);
+    assert.match(run.elements.bag.children[1].title, /Silver Saber/);
+    assert.match(run.elements['equip-sword'].textContent, /Iron Rapier/);
+    if (variant !== 'opened') {
+      assert.equal(g.levels.stage13.tiles[at], g.GOLD); assert.equal(g.levels.stage13.damage.get('73,43'), 1);
+    } else {
+      assert.equal(g.player.x, old.player.x); assert.equal(g.player.y, old.player.y);
+      assert.ok(g.level.pickups.some((p) => p.x === old.player.x && p.y === old.player.y));
+    }
+    const again = createGame({ autoStart: false, legacyTools: false }); again.game.loadSaveText(g.createSaveText());
+    assert.deepEqual(comparableSave(again.game), comparableSave(g), 'the upgraded save round-trips exactly');
+  });
+}
+
+test('a migrated player already on the newly opened Stage 13 stair stays put until stepping away and back', () => {
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-steaming-opened-v13.json'), 'utf8');
+  const first = createGame({ autoStart: false, legacyTools: false }); first.game.loadSaveText(text);
+  // Even if they save and reload again before moving, there is no automatic descent.
+  const run = createGame({ autoStart: false, legacyTools: false }); run.game.loadSaveText(first.game.createSaveText());
+  const g = run.game; run.elements.resume.click(); suppressNewEnemySpawns(g.level); g.state.invuln = 999;
+  run.step(20); assert.equal(g.level.id, 'stage13');
+  assert.deepEqual([Math.floor(g.player.x/32), Math.floor(g.player.y/32)], [73, 43]);
+  const event = (code) => ({ code, target: { tagName: 'BODY' }, preventDefault: noop });
+  run.listeners.keydown[0](event('KeyW'));
+  for (let i = 0; i < 15 && Math.floor(g.player.y/32) === 43; i++) run.step(1);
+  run.listeners.keyup[0](event('KeyW'));
+  assert.equal(Math.floor(g.player.y/32), 42); assert.equal(g.level.id, 'stage13');
+  run.listeners.keydown[0](event('KeyS'));
+  for (let i = 0; i < 15 && g.level.id === 'stage13'; i++) run.step(1);
+  run.listeners.keyup[0](event('KeyS'));
+  assert.equal(g.level.id, 'stage14');
+});
+
+test('partial legacy exit ore remains mineable at its original strength and becomes permanently open', () => {
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-steaming-active-v13.json'), 'utf8');
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game; g.loadSaveText(text); run.elements.resume.click();
+  suppressNewEnemySpawns(g.level); g.equipment.pickaxe = g.makeTool('stone', 'pickaxe');
+  const area = g.level, exit = area.stairsDown, at = exit.ty * area.w + exit.tx;
+  aimPickaxeAt(g, { tx: exit.tx, ty: exit.ty, adjacentX: exit.tx, adjacentY: exit.ty - 1 });
+  assert.equal(area.damage.get('73,43'), 1); assert.equal(g.pickaxeHits(g.TILES[g.GOLD]), 5);
+  for (let i = 0; i < 4; i++) { g.state.cooldown = 0; g.swing(); }
+  assert.equal(area.tiles[at], g.STAIRS_DOWN); assert.equal(area.originalTiles[at], g.STAIRS_DOWN);
+  assert.equal(g.equipment.pickaxe.durability, 24); assert.ok(g.pickups.some((p) => p.item === 'gold'));
+  g.enterLevel('home'); g.enterLevel('stage13'); assert.equal(area.tiles[at], g.STAIRS_DOWN);
+  const restored = createGame({ autoStart: false, legacyTools: false }); restored.game.loadSaveText(g.createSaveText());
+  assert.equal(restored.game.levels.stage13.tiles[at], g.STAIRS_DOWN);
+});
+
+test('legacy exit migration retains different live and reset ores, and safely handles an indestructible wall', () => {
+  const old = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-steaming-active-v13.json'), 'utf8'));
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game, at = 43 * 82 + 73;
+  const different = structuredClone(old); different.areas.stage13.tiles[at] = g.DIAMOND;
+  g.loadSaveText(JSON.stringify(different));
+  assert.equal(g.level.tiles[at], g.DIAMOND); assert.equal(g.level.originalTiles[at], g.GOLD);
+  assert.equal(g.level.damage.get('73,43'), 1);
+  const restored = createGame({ autoStart: false, legacyTools: false }); restored.game.loadSaveText(g.createSaveText());
+  assert.equal(restored.game.level.tiles[at], g.DIAMOND); assert.equal(restored.game.level.originalTiles[at], g.GOLD);
+  const wall = structuredClone(old); wall.areas.stage13.tiles[at] = wall.areas.stage13.originalTiles[at] = g.WALL;
+  wall.areas.stage13.damage = wall.areas.stage13.damage.filter(([key]) => key !== '73,43');
+  g.loadSaveText(JSON.stringify(wall)); assert.equal(g.level.tiles[at], g.BASALT); assert.equal(g.level.originalTiles[at], g.BASALT);
+  assert.deepEqual(JSON.parse(g.createSaveText()).player, old.player);
+  assert.deepEqual(JSON.parse(g.createSaveText()).areas.stage13.pickups, old.areas.stage13.pickups);
+});
+
+test('a saved Prospector target and Gold exit survive migration, and NPCs cannot mine that cover', () => {
+  const old = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-steaming-active-v13.json'), 'utf8'));
+  const miner = old.areas.stage13.prospectors[0];
+  miner.oreTarget = { tx: 73, ty: 43, tile: 8, goalTx: 73, goalTy: 42, route: [], routeIndex: 0 };
+  miner.mineProgress = 0.5; miner.mineTick = 0; miner.scanTimer = 0; miner.provoked = false;
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game; g.loadSaveText(JSON.stringify(old));
+  assert.deepEqual(JSON.parse(g.createSaveText()).areas.stage13.prospectors[0], miner, 'the saved target is not discarded on load');
+  run.elements.resume.click(); suppressNewEnemySpawns(g.level); g.state.invuln = 999;
+  const p = g.prospectors[0]; p.x = 73.5 * 32; p.y = 42.5 * 32; p.speed = 0;
+  g.player.x = 67.5 * 32; g.player.y = 35.5 * 32;
+  for (let y = 38; y <= 47; y++) for (let x = 69; x <= 77; x++) {
+    if ((x !== 73 || y !== 43) && [g.GOLD, g.SILVER].includes(g.getTile(x, y))) g.setTile(x, y, g.BASALT);
+  }
+  run.step(40);
+  assert.equal(g.getTile(73, 43), g.GOLD); assert.equal(g.level.damage.get('73,43'), 1);
+  assert.ok(!p.oreTarget || p.oreTarget.tx !== 73 || p.oreTarget.ty !== 43, 'the cover is not selected as a vein');
+});
+
+test('v14 saves round-trip new resources, tools, Skeleton Prospectors and their active bombs', () => {
+  const run = newToolRun(), g = run.game; g.enterLevel('stage14'); suppressNewEnemySpawns(g.level);
+  g.equipment.pickaxe = g.makeTool('obsidian', 'pickaxe'); g.equipment.pickaxe.durability = 23;
+  g.equipment.sword = g.makeTool('bone', 'sword', true); g.equipment.sword.durability = 41;
+  g.state.mercuryDiscovered = true; g.addItem('obsidian', 8); g.addItem('bone', 7);
+  g.addItem('boneDagger', 1); g.addItem('obsidianPickaxe', 1); g.storage.obsidian = 12; g.storage.bone = 13;
+  const p = g.makeProspector(g.player.x + 45, g.player.y, true); p.hp = 315; p.provoked = true; p.haul.gold = 4;
+  g.prospectors.push(p);
+  g.dynamites.push({ fromX: p.x, fromY: p.y, x: p.x, y: p.y, targetX: g.player.x, targetY: g.player.y, age: 0.3, skeleton: true });
+  g.level.explosions.push({ x: p.x, y: p.y, age: 0.1, duration: 0.5, skeleton: true });
+  g.pickups.push(savedPickup('bone', g.player.x + 32, g.player.y, { count: 2 }));
+  g.pickups.push(savedPickup('obsidian', g.player.x + 64, g.player.y, { phase: 'flying', age: 0.2 }));
+  const before = comparableSave(g), next = createGame({ autoStart: false, legacyTools: false });
+  next.game.loadSaveText(g.createSaveText()); assert.deepEqual(comparableSave(next.game), before);
+  assert.equal(next.game.level.id, 'stage14'); assert.equal(next.game.prospectors[0].skeleton, true);
+  assert.equal(next.game.dynamites[0].skeleton, true); assert.equal(next.game.level.explosions[0].skeleton, true);
+  assert.equal(next.game.equipment.sword.durability, 41); assert.equal(next.game.equipment.pickaxe.durability, 23);
+});
+
+test('malformed new resources, recipes, enemy variants and Stage 13 covers are rejected atomically', () => {
+  const run = newToolRun(), g = run.game; g.enterLevel('stage13'); g.enterLevel('stage14');
+  g.equipment.sword = g.makeTool('bone', 'sword'); g.equipment.pickaxe = g.makeTool('obsidian', 'pickaxe');
+  g.addItem('bone', 3); const p = g.makeProspector(g.player.x + 45, g.player.y, true); g.prospectors.push(p);
+  const valid = JSON.parse(g.createSaveText()), baseline = comparableSave(g), exit = 43 * 82 + 73;
+  const bad = [
+    (s) => { delete s.storage.bone; }, (s) => { s.storage.obsidian = -1; },
+    (s) => { s.equipment.sword.item = 'bonePickaxe'; }, (s) => { s.equipment.pickaxe.item = 'obsidianSword'; },
+    (s) => { s.equipment.sword.durability = 56; }, (s) => { s.equipment.pickaxe.durability = 76; },
+    (s) => { s.equipment.pickaxe.mercury = true; }, (s) => { s.areas.stage14.prospectors[0].skeleton = false; },
+    (s) => { s.areas.stage13.tiles[exit] = g.WALL; },
+    (s) => { s.areas.stage13.tiles[exit] = g.STAIRS_DOWN; },
+    (s) => { s.version = 13; },
+  ];
+  for (const mutate of bad) {
+    const invalid = structuredClone(valid); mutate(invalid);
+    assert.throws(() => g.loadSaveText(JSON.stringify(invalid)));
+    assert.deepEqual(comparableSave(g), baseline, 'a bad file never changes the running game');
+  }
+});
+
+test('a dagger with one use left lands both strikes, drops a Prospector haul once, and then breaks', () => {
+  const { game: g } = newToolRun(); g.enterLevel('stage14');
+  g.player.x = g.camera.x = 27.5 * 32; g.player.y = g.camera.y = 10.5 * 32;
+  const p = g.makeProspector(g.player.x + 45, g.player.y, true); p.hp = 55; p.haul.gold = 7; g.prospectors.push(p);
+  g.equipment.sword = g.makeTool('bone', 'sword'); g.equipment.sword.durability = 1;
+  g.pointer.inside = true; g.pointer.x = 685; g.pointer.y = 400; g.selectTool('sword'); g.state.cooldown = 0; g.swing();
+  assert.equal(p.dead, true); assert.equal(g.equipment.sword, null); assert.equal(g.state.prospectorsSlain, 1);
+  const loot = g.pickups.filter((pickup) => pickup.source === 'prospector');
+  assert.equal(loot.length, 1); assert.equal(loot[0].item, 'gold'); assert.equal(loot[0].count, 7);
+});
+
+test('a Bone Dagger accepts the existing Mercury upgrade and is repaired to 65 uses', () => {
+  const { game: g } = newToolRun();
+  g.equipment.sword = g.makeTool('bone', 'sword'); g.equipment.sword.durability = 3; g.addItem('mercury', 3);
+  g.openStation('forge'); assert.equal(g.upgradeMercurySword(), true);
+  assert.equal(g.countItem('mercury'), 0); assert.equal(g.equipment.sword.mercury, true);
+  assert.equal(g.equipment.sword.durability, 65); assert.equal(g.maxToolUses(g.equipment.sword), 65);
+  assert.equal(g.upgradeMercurySword(), false);
+  const restored = createGame({ autoStart: false, legacyTools: false }); restored.game.loadSaveText(g.createSaveText());
+  assert.equal(restored.game.equipment.sword.item, 'boneDagger'); assert.equal(restored.game.equipment.sword.durability, 65);
 });

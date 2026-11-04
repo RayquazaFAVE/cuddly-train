@@ -6,7 +6,7 @@
 <title>Mining Simulator</title>
 <meta name="description" content="A dungeon mining game. Explore caves, fight monsters, smelt ore, and trade coins." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9B%8F%EF%B8%8F%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="css/style.css?v=18" />
+<link rel="stylesheet" href="css/style.css?v=21" />
 </head>
 <body>
   <main id="stage">
@@ -52,7 +52,7 @@
       <div id="toolbelt" class="toolbelt" aria-label="Tool belt">
         <button class="tool" type="button" data-tool="pickaxe" aria-label="Pickaxe">
           <span class="tool-key">Q</span>
-          <span class="tool-tier" id="pickaxe-tier">T1</span>
+          <span class="tool-tier" id="pickaxe-tier">EMPTY</span>
           <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4.5 19.5 14 10" stroke="#8a6a44" stroke-width="2.6" stroke-linecap="round" />
             <path d="M9.5 6.2c3-2.4 8-2.2 11 1.1-3.4-.6-6.2.2-8.2 2.2-2 2-2.8 4.8-2.2 8.2-3.3-3-3.5-8-1.1-11Z"
@@ -61,7 +61,7 @@
         </button>
         <button class="tool" type="button" data-tool="sword" aria-label="Sword">
           <span class="tool-key">E</span>
-          <span class="tool-tier" id="sword-tier">T1</span>
+          <span class="tool-tier" id="sword-tier">EMPTY</span>
           <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M18.5 3.5 21 3l-.5 2.5-9 9-1.5-1.5 8.5-8.5Z" fill="#dfe7ef" stroke="#93a1b0" stroke-width=".8" />
             <path d="M9 12.5 11.5 15" stroke="#8a6a44" stroke-width="2.4" stroke-linecap="round" />
@@ -71,8 +71,32 @@
         </button>
       </div>
 
-      <div id="bag" class="bag" aria-label="Inventory"></div>
+      <div class="bag-wrap">
+        <button id="bag-page" class="bag-control" type="button" title="Switch inventory bars (−)" aria-label="Switch inventory bar">− <span id="bag-page-label">1/2</span></button>
+        <div id="bag" class="bag" aria-label="Inventory bar"></div>
+        <button id="inventory-open" class="bag-control" type="button" title="Open inventory (Shift)" aria-label="Open inventory">⇧</button>
+      </div>
     </div>
+
+    <!-- Inventory: tap/click two slots to swap; tools equip separately. -->
+    <section id="inventory-menu" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="inventory-title">
+      <div class="panel inventory-panel">
+        <div class="inventory-heading"><div><span class="storage-eyebrow">YOUR BAG</span><h2 id="inventory-title">Inventory</h2></div>
+          <button id="inventory-close" class="coin-action" type="button" aria-label="Close inventory">Close</button></div>
+        <p class="tagline">Select two slots to swap them. Select a tool, then Equip. Dragging works too.</p>
+        <div class="equipment-row" aria-label="Equipped tools">
+          <button id="equip-pickaxe" class="equipment-slot" type="button"><strong>Pickaxe · Q</strong><span>Empty</span></button>
+          <button id="equip-sword" class="equipment-slot" type="button"><strong>Sword · E</strong><span>Empty</span></button>
+        </div>
+        <div id="inventory-grid" class="inventory-grid" aria-label="20 inventory slots"></div>
+        <p id="inventory-detail" class="inventory-detail" aria-live="polite">Select an item to move, equip or discard it.</p>
+        <div class="inventory-actions">
+          <button id="inventory-equip" class="coin-action" type="button" disabled>Equip selected</button>
+          <button id="inventory-discard" class="coin-action inventory-danger" type="button" disabled>Discard selected</button>
+          <button id="inventory-cancel-discard" class="coin-action is-hidden" type="button">Cancel discard</button>
+        </div>
+      </div>
+    </section>
 
     <!-- ----------------------------------------- Home Base workstations -->
     <section id="station" class="overlay is-hidden" role="dialog" aria-modal="true" aria-label="Home Base workstation">
@@ -86,6 +110,8 @@
             <span class="ore-picker-label">Choose ore</span>
             <button id="ore-copper" class="ore-choice is-active" type="button" aria-pressed="true">Copper</button>
             <button id="ore-iron" class="ore-choice is-iron" type="button" aria-pressed="false">Iron</button>
+            <button id="ore-silver" class="ore-choice" type="button" aria-pressed="false">Silver</button>
+            <button id="ore-titanium" class="ore-choice" type="button" aria-pressed="false">Titanium</button>
             <button id="ore-bauxite" class="ore-choice is-bauxite" type="button" aria-pressed="false">Bauxite</button>
           </div>
           <div class="melter-stack">
@@ -110,32 +136,13 @@
         <!-- FORGE -->
         <div id="view-forge" class="station-view is-hidden">
           <h2>Forge</h2>
-          <p class="tagline">Copper Ingots for T2, Iron Ingots for T3, raw Titanium for T4.</p>
-
-          <div class="forge-bank" aria-label="Upgrade materials in your bag">
-            <span class="forge-stock"><span class="gem forge-copper" aria-hidden="true"></span><span id="forge-ingots">0</span><span class="forge-of">Copper</span></span>
-            <span class="forge-stock"><span class="gem forge-iron" aria-hidden="true"></span><span id="forge-iron-ingots">0</span><span class="forge-of">Iron</span></span>
-            <span class="forge-stock"><span class="gem forge-titanium" aria-hidden="true"></span><span id="forge-titanium">0</span><span class="forge-of">Titanium</span></span>
-          </div>
-
-          <div class="forge-row">
-            <div class="forge-card">
-              <span class="forge-name">Pickaxe</span>
-              <span class="forge-tier" id="forge-pick-tier">T1</span>
-              <button id="upgrade-pickaxe" class="btn btn-small" type="button">Upgrade</button>
-            </div>
-            <div class="forge-card">
-              <span class="forge-name">Sword</span>
-              <span class="forge-tier" id="forge-sword-tier">T1</span>
-              <button id="upgrade-sword" class="btn btn-small" type="button">Upgrade</button>
-            </div>
-          </div>
-
-          <div class="mercury-upgrade">
-            <div><strong>Mercury edge</strong><small>Sword hits poison and slow enemies · Ghosts and Venom Spiders are immune</small><small id="forge-mercury-count">0 Mercury in bag</small></div>
+          <p class="tagline">Craft a tool from 3 listed materials. Equip it in your inventory.</p>
+          <div id="forge-recipes" class="forge-recipes" aria-label="Tool recipes"></div>
+          <div id="forge-mercury" class="mercury-upgrade is-hidden">
+            <div><strong>Mercury edge</strong><small>Enhance the equipped sword: poison, +10 uses and a full repair. Ghosts and Venom Spiders resist poison.</small><small id="forge-mercury-count">0 Mercury in bag</small></div>
             <button id="upgrade-mercury" class="coin-action" type="button">3 Mercury</button>
           </div>
-          <p class="hint" id="forge-hint">Each tool upgrade costs 3 of its matching material.</p>
+          <p class="hint" id="forge-hint">Stone, Darkstone and Basalt can be mixed for stone tools.</p>
           <button class="btn btn-quiet" type="button" data-close-station>Close</button>
         </div>
 
@@ -222,10 +229,10 @@
         <div id="view-elevator" class="station-view is-hidden">
           <span class="storage-eyebrow">CAVE TRANSIT</span>
           <h2>Elevator</h2>
-          <p id="elevator-status" class="tagline" role="status" aria-live="polite">Offline. Reactivate the lift on Stage 7.</p>
-          <button id="elevator-activate" class="btn btn-small elevator-activate is-hidden" type="button">Reactivate elevator</button>
+          <p id="elevator-status" class="tagline" role="status" aria-live="polite">Offline. Reach Stage 7 to reactivate the elevator network.</p>
+          <button id="elevator-activate" class="btn btn-small elevator-activate is-hidden" type="button">Reactivate elevators</button>
           <div id="elevator-floors" class="elevator-floors" aria-label="Elevator destinations"></div>
-          <p class="hint elevator-hint">Only visited floors are available. The Secret Cave has no elevator.</p>
+          <p class="hint elevator-hint">Use an elevator to travel between visited floors.</p>
           <button class="btn btn-quiet" type="button" data-close-station>Close</button>
         </div>
 
@@ -264,6 +271,8 @@
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move</span></li>
           <li><kbd>Q</kbd><span>Pickaxe — mine rock and ore</span></li>
           <li><kbd>E</kbd><span>Sword — fight whatever is down there</span></li>
+          <li><kbd>Shift</kbd><span>Open inventory and equip tools</span></li>
+          <li><kbd>−</kbd><span>Switch inventory bars</span></li>
           <li><kbd>F</kbd><span>Use a nearby elevator or pedestal</span></li>
           <li><kbd>X</kbd><span>Activate Void Power once unlocked</span></li>
           <li><span class="mouse-ico"></span><span>Left click or Space to swing the equipped tool</span></li>
@@ -273,6 +282,7 @@
         <button id="play" class="btn" type="button">Enter the base</button>
         <button id="import-save-menu" class="btn btn-quiet save-secondary" type="button">Load save file</button>
         <p id="menu-save-status" class="save-status" role="status" aria-live="polite">Pause your game to save your progress.</p>
+        <p class="hint">New run: take 6 Stone from Storage, craft both tools at the Forge, then press Shift to equip them.</p>
         <p class="hint">Health recovers after 4 seconds without damage.</p>
         <p class="hint">Find the stairs to reach Cave Entrance · <kbd>Esc</kbd> to pause</p>
       </div>
@@ -406,6 +416,6 @@
     });
   })();
   </script>
-  <script src="js/game.js?v=23"></script>
+  <script src="js/game.js?v=28"></script>
 </body>
 </html>

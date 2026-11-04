@@ -3,9 +3,8 @@
 A top-down dungeon mining game. Start safe in **Home Base**, explore **Cave Entrance**,
 then descend through **Dreadful Tunnels**, **Auag Cavern**, **Stalag Cavern**,
 **Alumina Cave**, **Luscious Cave**, **Spiral Cavern**, **Haunted Descent** and
-**Pitch-Black Depths**, **Warden’s Core**, **Amethyst Cavern**, **Ancient Temple** and
-**Ancient Mine**.
-A hidden cave waits beyond a secret seam.
+**Pitch-Black Depths**, **Warden’s Core**, **Amethyst Cavern**, **Ancient Temple**,
+**Ancient Mine** and **Steaming Stones**.
 
 No dependencies, no build step. Open `index.html` and play, or serve the folder:
 
@@ -39,9 +38,11 @@ shown in Render's deploy log, wait for the deploy to go live, then hard-refresh 
 | Input | Action |
 | --- | --- |
 | `W` `A` `S` `D` (or arrows) | Move |
-| `Q` | Equip the **pickaxe** |
-| `E` | Equip the **sword** |
+| `Q` | Select your equipped **pickaxe** |
+| `E` | Select your equipped **sword** |
 | Left click / `Space` | Swing the equipped tool toward the cursor |
+| `Shift` / inventory button | Open the inventory to rearrange, equip or discard items |
+| `−` / page button | Switch between the two ten-slot inventory bars |
 | Touch | Drag the **MOVE** stick to move; tap the field to aim and swing, and tap the tool belt to change tools |
 | `F`, or click / tap a nearby elevator, pedestal or shrine | Use the elevator, awaken the Warden or summon the shrine guardian |
 | `X` or tap **VOID POWER** | Activate the Core of Darkness after defeating the Warden |
@@ -62,32 +63,26 @@ Saving is **manual**. Pause with `Esc` or the top-right pause button, then choos
   while a run is paused asks for confirmation before replacing unsaved progress. The
   imported file does not replace the browser slot until you choose **Save to browser**.
 
-A loaded game starts paused. The save includes inventory, health, upgrades, storage,
-Melter contents, unlocked trades and elevator power, visited floors, cave layouts and
-current mining damage, ground loot, Prospectors, active enemies and projectiles. Natural
-healing progress, an active Warden encounter, the Core of Darkness and its timers,
-the Temple shrine’s activation and cooldown, and poison timers and partial ticks are saved
-too. Leaving and returning to an area still resets its tiles and stalagmites to that run's
-original layout. An unfinished Warden fight resets when you leave the arena or die.
+A loaded game starts paused. The save includes inventory, individual tools and durability,
+health, storage, Melter contents, trades, elevator power, visited floors, uncovered exits,
+cave layouts and mining damage, ground loot, Prospectors, enemies and projectiles. Natural
+healing, active encounters, the Core, shrine cooldowns and poison timers are saved too.
+Leaving and returning still resets ordinary terrain and stalagmites, **except that an
+uncovered downward staircase stays open**. An unfinished Warden fight resets when you
+leave the arena or die.
 
-Version 1 through 8 saves still load. Living Slimes, Moles, Spiders, Prospectors and
-Golems from versions 1–5 gain double maximum and current HP, preserving their health
-percentage; a version-6 Warden fight likewise keeps its health percentage and phase at
-the new, higher maximum; Ghosts, Grave Diggers and Infected Skeletons are unchanged. Older Home Bases
-expand without moving the player or ground loot, visited Spiral Caverns gain the Stage 8
-staircase without changing the hidden seam, visited Haunted Descents gain the Stage 9
-staircase, visited Pitch-Black Depths gain the Stage 10 staircase, and the Warden’s Core
-gains the Stage 11 staircase. Version-7 Ancient Temples gain the Stage 13 staircase without
-changing other tiles. Version-8 Ancient Mine deposits update to the new resource mix, while
-previously mined and dropped items stay as they were. Previous Mercury purchases become the
-poison edge automatically; existing Golems retain their historical maximum and remaining HP.
-Older Alumina saves
-gain the Stage 6 staircase. Injured version 1–4 saves wait four seconds before
-healing, since those formats did not record the time of the last hit. A previously visited
-Luscious Cave keeps its current terrain and loot on load; the redesigned open layout
-appears the next time you leave and return, with loot moved to reachable floor if needed.
-Pre-elevator saves must still reactivate the elevator on Stage 7; a version 3 save keeps
-its existing elevator state.
+Version 1 through 13 saves still load. Version 1–9 tools become equipped crafted tools with
+full durability, retaining existing enhancements; later tools retain their individual
+wear. Old Copper and Iron Ingots become Liquid Copper and Liquid Iron one for one.
+Previously visited destinations keep their stairs open; other cavern exits gain covers
+where doing so would not trap a saved character, enemy or pickup. The old Home Base rock
+is removed and its staircase is opened without changing saved items or loot. Covered exits
+in older caves gain the surrounding terrain when safe; otherwise their saved layout is left
+intact. In an older Ancient Mine, the new exit retains its existing ore and mining damage;
+if that spot was already mined, it opens without moving any player or loot standing there.
+Injured Prospectors in old saves remember that they were provoked.
+Earlier balance and area migrations still preserve enemy health percentages, ground loot
+and progress, including those for the expanded Home Base and the redesigned Ancient Mine.
 
 Browser saves stay on this device and are tied to the browser and site address; clearing
 site data, private browsing, or switching browsers can remove or hide them. Browser storage
@@ -96,29 +91,28 @@ browser data or moving devices. No save is sent to a server.
 
 ## How a run works
 
-You begin in an expanded Home Base, a lantern-lit room with crates, a bedroll and a set of
-stairs down. Walking onto the stairs takes you to Cave Entrance. The stairs in its far
-chamber lead down to Dreadful Tunnels, whose lower gallery descends into Auag Cavern.
-Stairs in Auag Cavern lead to Stalag Cavern, whose far chamber descends into Alumina Cave.
-Continue down to Luscious Cave, Spiral Cavern, Haunted Descent, Pitch-Black Depths and
-Warden’s Core, Amethyst Cavern, Ancient Temple and Ancient Mine.
-Each stage also has stairs back up.
-Your inventory and health carry between areas. When you re-enter an area, its tiles and
-stalagmites return to their original state for that run:
-mined blocks and ore reappear, and partial cracks are cleared. Uncollected drops and
-Prospector hauls remain safe. On arrival, the stage title appears at the top of the screen,
-then shrinks into a small area bubble.
+You begin in a lantern-lit Home Base with no tools and **six Stone in Storage**. Take the
+Stone from the chest, use the Forge to craft a Stone Pickaxe and Stone Club, and equip
+them from the inventory. Home Base's staircase is already open: step onto it to enter
+Cave Entrance. Continue downward through the other floors; each has stairs back up.
+
+Outside Home Base, each downward exit remains at its original location, hidden in the
+surrounding rock or wall. Mine its covering rock to reveal the stairs. Once you uncover it, **it stays open**
+on return, after death and in saves. Other tiles and stalagmites reset when you re-enter an
+area: mined ore returns and cracks disappear.
+Uncollected drops and Prospector hauls stay safe. On arrival, the stage title briefly appears
+at the top of the screen, then shrinks into a small area bubble.
 
 ### Elevator
 
-The lift entrances next to the ordinary stairs start offline. Reach **Stage 7 · Spiral
-Cavern**, walk up to its elevator, and click or tap it (or press **F**) to **reactivate**
-the system. Then use the elevators beside the stairs to travel between **Home Base and
-any Stage 1–13 floor you have already visited**. Unvisited destinations stay locked. The
-Secret Cave has no elevator and is never a destination: reach it through the hidden seam.
+An elevator stands next to Home Base's staircase and beside each floor's up staircase.
+After reaching **Stage 7 · Spiral Cavern**, approach its elevator or return to Home Base,
+then click or tap the elevator (or press **F**) to reactivate the network. You can travel
+between Home Base and previously visited Stage 1–14 floors; unvisited destinations stay
+locked. You arrive at the destination's elevator.
 
 Elevator travel follows the usual area-reset and loot rules. Reactivation and visited floors
-survive death and are included in saves; a new run starts with the elevator offline again.
+survive death and are included in saves; a new run starts with the elevators offline again.
 
 ### Stage 1 · Cave Entrance
 
@@ -126,7 +120,7 @@ The cave layout is preset — seven rooms joined by corridors — but the rock s
 walls is randomised on every run, so no two digs are the same. Three things live in the
 rock:
 
-| Rock | Pickaxe hits (T1) | Yields |
+| Rock | Pickaxe hits (Stone) | Yields |
 | --- | --- | --- |
 | Stone | 1 | Stone ×1–2 |
 | Coal | 1 | Coal ×1 |
@@ -143,7 +137,7 @@ a few larger openings. It contains Stone, Coal, Copper and the new **Iron** ore.
 layout is fixed, while ore is re-seeded on each new run. Slimes still live here, and the
 new Drill Moles can reach you through solid rock.
 
-| Rock | T1 pickaxe | T2 pickaxe | T3 pickaxe | Yields |
+| Rock | Stone pickaxe | Copper pickaxe | Iron/Silver pickaxe | Yields |
 | --- | --- | --- | --- | --- |
 | Stone | 1 hit | 1 hit | 1 hit | Stone ×1–2 |
 | Coal | 1 hit | 1 hit | 1 hit | Coal ×1 |
@@ -157,7 +151,7 @@ The arrival subtitle is “Moles have carved these tunnels”.
 The rounded chambers of Auag Cavern contain **Stone, Gold and Silver**. Its arrival subtitle
 is “The abundant riches have attracted the greedy”. The layout is fixed and the ore is
 randomised for each new run. Gold and Silver currently have the same mining requirements as
-Iron: **5 / 3 / 2 hits** with a T1 / T2 / T3 pickaxe. Each ore block yields one piece.
+Iron: **5 / 3 / 2 hits** with a Stone / Copper / Iron/Silver pickaxe. Each ore block yields one piece.
 They can be kept in the Home Base Storage Chest or pressed into coins.
 
 ### Stage 4 · Stalag Cavern
@@ -165,14 +159,14 @@ They can be kept in the Home Base Storage Chest or pressed into coins.
 The subtitle is “The calcium grows into spikes here”. The cavern's rock contains **Stone,
 Iron and Gold**. Pale **Stalagmites** grow on open ground, some beside walls and others
 freestanding; they never generate inside walls or ore. Mine a stalagmite to get **1 Calcite**.
-It takes **2 hits with a T1 pickaxe** or **1 hit with T2 or T3**. Like other terrain,
+It takes **2 hits with a Stone pickaxe** or **1 hit with Copper or Iron/Silver**. Like other terrain,
 stalagmites grow back when you leave the area and return. Store Calcite in the Home Base
 chest. Prospectors, Large Slimes and Spiders inhabit this stage.
 
 ### Stage 5 · Alumina Cave
 
 Beyond Stalag Cavern lies **Alumina Cave**, with broad galleries containing **Stone, Iron
-and Bauxite**. Bauxite yields one piece and takes **5 / 3 / 2 hits** with a T1 / T2 / T3
+and Bauxite**. Bauxite yields one piece and takes **5 / 3 / 2 hits** with a Stone / Copper / Iron/Silver
 pickaxe. Melt one Bauxite with one Coal at Home Base to produce **Aluminum**. Large Slimes,
 Spiders and Golems spawn here; the area's tiles reset when you leave and return.
 
@@ -188,19 +182,16 @@ new offspring is peaceful until attacked itself. There are no other enemies in t
 ### Stage 7 · Spiral Cavern
 
 “The pinnacle of circles” is a winding spiral containing **Gold, Cobalt, Iridium and
-Titanium**. Spiders, Prospectors, Drill Moles and regular Golems patrol it. Titanium is used
-for T4 upgrades; Cobalt, Quartz and Iridium can be polished at Home Base. An ordinary
-staircase leads down to Stage 8. Separately, look for a **shimmering Titanium seam at the
-spiral's heart**: mine it to reveal a hidden staircase. Like the rest of the terrain it
-reseals when the area is re-entered.
+Titanium**. Spiders, Prospectors, Drill Moles and regular Golems patrol it. Titanium can be
+melted and forged into Titanium tools; Cobalt, Quartz and Iridium can be polished at Home
+Base. The downward staircase leads to Stage 8.
 
 ### Stage 8 · Haunted Descent
 
 “ooOOOOooo!! spoooOOOOoooky ghosts!” welcomes you to a long, winding passage lined
 with gravestones. Mine **Stone, Silver, Quartz and Ruby**, and watch for Ghosts and Grave
-Diggers. The ordinary staircase in Spiral Cavern leads here; the secret seam is a separate
-route. The Stage 8 elevator becomes available after you visit and have restored power.
-The ordinary stairs at the far end descend to Stage 9.
+Diggers. The stairs at the far end descend to Stage 9. After visiting, the elevator
+network can take you back here once it has been reactivated.
 
 ### Stage 9 · Pitch-Black Depths
 
@@ -208,7 +199,7 @@ The ordinary stairs at the far end descend to Stage 9.
 **Ruby, Sapphire and Darkstone**; Darkstone takes one hit and drops one or two pieces,
 like ordinary Stone. Ghosts and Grave Diggers share the depths with **Infected Skeletons**.
 Look for gravestones coated in infected goop: the skeletons emerge when you approach.
-The Stage 9 elevator becomes available once you've visited and restored power. Its far
+Once you've visited and restored power, the elevator network can bring you here. The far
 staircase leads to Warden’s Core.
 
 ### Stage 10 · Warden’s Core
@@ -216,11 +207,12 @@ staircase leads to Warden’s Core.
 A single, large circular arena holds a central pedestal. Mine **Darkstone and Black
 Amethyst** around its edge; polish the Amethyst at Home Base and sell each polished piece
 for **2 Gold Coins**. Walk up to the pedestal and press **F**, or click or tap it, to awaken
-the **Warden of Darkness**. The elevator becomes available after you visit, and the
-north stairs lead onward to Stage 11.
+the **Warden of Darkness**. After you visit, the elevator network can bring you back;
+the north stairs lead onward to Stage 11.
 
-The Warden has **3,500 HP**—exactly **100 hits from an unenhanced T4 sword**. In phase 1
-it slowly follows you, warning in red before charging or slamming its sword. In phase 2
+The Warden has **3,500 HP**—exactly **100 hits from an unenhanced Titanium sword**; bring a
+spare because one lasts 80 enemy-hitting swings. In phase 1 it slowly follows you, warning in red before
+charging or slamming its sword. In phase 2
 it stays in the center and telegraphs erupting, slowly sinking void spikes and a returning
 sword. In phase 3 the spikes emerge and the sword travels faster, and it adds a void beam.
 Charge deals **40**, the sword slam **45**, the returning sword **30** and the beam
@@ -232,9 +224,7 @@ the fight while still inside.
 Victory permanently grants the **Core of Darkness** for this run; it is not a bag item,
 and the Warden will not return. Press **X** or tap the **VOID POWER** button to gain
 **50% more sword damage for 8 seconds**. Its **20-second cooldown starts when activated**;
-it boosts direct sword damage in addition to Mercury poison, and also works against Ghosts,
-which are immune to that poison.
-The Core survives death and is recorded in saves.
+it also works against Ghosts. The Core survives death and is recorded in saves.
 
 ### Stage 11 · Amethyst Cavern
 
@@ -264,50 +254,50 @@ The lower hall has stairs down to Stage 13.
 
 “The ancient people appeared to be miners, but something stopped them” is an abandoned
 network of mine galleries, old rails and supports. Mine **Gold, Diamond, Mossy Stone, Iron
-and Basalt**. Basalt takes one pickaxe hit and yields **1–2 Basalt**, like Stone; you can
-collect and store it, but it has no use yet. Mossy Stone still yields ordinary Stone. The
-stairs return to the Ancient Temple, and the elevator becomes available once you've visited
-and restored power.
+and Basalt**. Basalt takes one pickaxe hit and yields **1–2 Basalt**, like Stone; it can be
+used alongside Stone or Darkstone to craft Stone tools. Mossy Stone still yields ordinary
+Stone. Its stairs lead back to the Ancient Temple and down to Steaming Stones; once visited,
+this floor is also reachable through the elevator network.
 
-- **Ancient Golems** are moss-covered and have **490 HP**: 14 hits from an unenhanced T4
+- **Ancient Golems** are moss-covered and have **490 HP**: 14 hits from an unenhanced Titanium
   sword. They deal the same **45 damage** as ordinary Golems, but only shut down after
   **20 tiles of actual travel**, for the usual three seconds.
 - **Skeleton Prospectors** mine and carry Gold like other Prospectors, but move faster and
-  have **420 HP** (12 unenhanced T4 hits). Their bombs have a smaller two-tile blast radius
+  have **420 HP** (12 unenhanced Titanium hits). Their bombs have a smaller two-tile blast radius
   but deal **100%, 90% or 75%** of maximum HP at distances 0, 1 and 2 tiles respectively.
   They still wait **8 seconds** between throws.
-- **Venom Spiders** have **315 HP** (9 T4 hits). A successful bite applies **Poisoned**
+- **Venom Spiders** have **315 HP** (9 Titanium hits). A successful bite applies **Poisoned**
   for 10 seconds: every tile of actual movement deals **5 damage**. The top-left status
   shows the remaining time. Standing still is safe; blocked movement and knockback do not
   count. Poison damage bypasses contact invulnerability but causes no knockback.
 - **Skeletons** also have **315 HP**. They are never hidden under gravestones: they move
   unpredictably side to side, keep their distance, and throw bone projectiles.
 
-### Special Cave
+### Stage 14 · Steaming Stones
 
-“A secluded mercury paradise” contains **Titanium, Iridium, Quartz and Mercury**, with
-Mercury found only here. Its only enemy is the **Mercury Golem**. At the Forge, **3 raw
-Mercury** buy a permanent **Mercury Edge**: sword hits poison enemies for a random **4–8
-seconds** and slow their movement to **75%**. Poison deals **5% of maximum HP each second**.
-Another hit refreshes the duration without losing progress toward the next tick. Ghosts and
-Venom Spiders are immune; the Warden and shrine guardian are not. The edge no longer adds
-direct sword damage, survives death and is saved with your game. Previous purchases carry
-over automatically.
+“The walls here are warmed by an unseen source.” Explore the connected warm caverns,
+where steam drifts above the stone. Mine **Basalt, Gold, Obsidian and Bone** and watch for
+**Skeleton Prospectors**, with the same health, mining and dynamite behavior described
+above. Stairs lead back to the Ancient Mine, and the arrival elevator joins the network
+once this floor has been visited.
 
-New ore yields one piece per block. Mining requirements are:
+Obsidian and Bone each yield one piece per block. Bring **3 Obsidian** to the Forge for an
+**Obsidian Pickaxe**, or **3 Bone** for a **Bone Dagger**. There is no Obsidian Sword or
+Bone Pickaxe. Mining requirements are:
 
-| Ore | T1 | T2 | T3 | T4 |
-| --- | --- | --- | --- | --- |
-| Cobalt | 7 | 5 | 4 | 2 |
-| Quartz | 5 | 4 | 3 | 1 |
-| Iridium | 8 | 6 | 4 | 2 |
-| Titanium | 9 | 7 | 5 | 3 |
-| Mercury | 8 | 6 | 4 | 2 |
-| Ruby | 8 | 6 | 4 | 2 |
-| Sapphire | 8 | 6 | 4 | 2 |
-| Black Amethyst | 9 | 7 | 5 | 3 |
-| Amethyst | 9 | 7 | 5 | 3 |
-| Diamond | 10 | 8 | 6 | 4 |
+| Ore | Stone | Copper | Iron/Silver | Titanium | Obsidian |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cobalt | 7 | 5 | 4 | 2 | 1 |
+| Quartz | 5 | 4 | 3 | 1 | 1 |
+| Iridium | 8 | 6 | 4 | 2 | 1 |
+| Titanium | 9 | 7 | 5 | 3 | 2 |
+| Ruby | 8 | 6 | 4 | 2 | 1 |
+| Sapphire | 8 | 6 | 4 | 2 | 1 |
+| Black Amethyst | 9 | 7 | 5 | 3 | 2 |
+| Amethyst | 9 | 7 | 5 | 3 | 2 |
+| Diamond | 10 | 8 | 6 | 4 | 3 |
+| Obsidian | 10 | 8 | 6 | 4 | 3 |
+| Bone | 3 | 2 | 1 | 1 | 1 |
 
 ### Prospectors
 
@@ -317,8 +307,9 @@ obstacles (or mine intervening stone), and collect the ore they
 mine. If defeated, a Prospector drops **all** the Gold and Silver it collected. Their haul
 and any uncollected drops remain in their cavern if you leave and come back.
 
-A Prospector ignores you unless you have Gold or Silver **in your bag** and are within
-**4 tiles**. Then it chases at a normal slime's speed, swings its pickaxe for **20 damage**
+A Prospector chases when you carry Gold or Silver **in your bag**, or when you have
+attacked it, as long as you are within **4 tiles**. A provoked Prospector stays hostile even
+if you have no treasure. It chases at a normal slime's speed, swings its pickaxe for **20 damage**
 up close, and throws dynamite from farther away. Prospectors have **90 HP** and wait
 **8 seconds between throws**. Dynamite lands on the tile you were standing on when it was
 thrown and explodes **2 seconds after landing**, so move away from the red warning. Damage
@@ -335,17 +326,17 @@ is a percentage of maximum HP, measured in tile rings
 | 5 or more tiles | None |
 
 Explosions bypass the brief contact-hit invulnerability, so a same-tile blast is always fatal.
-Skeleton Prospectors use the stronger, shorter-range bombs described in Stage 13 above.
+Skeleton Prospectors in Stages 13 and 14 use the stronger, shorter-range bombs described above.
 
 ### Slimes
 
 Slimes spawn around the cave and chase you. A normal slime:
 
-- has **60 HP** and dies to **6 T1 sword hits** (10 damage each)
+- has **60 HP** and dies to **6 Stone Club hits** (10 damage each)
 - bites for **20 damage**
 - **splits into two Tiny Slimes** when killed
 
-Tiny Slimes have **half the HP and damage**: **30 HP** (3 T1 sword hits) and **10 damage**.
+Tiny Slimes have **half the HP and damage**: **30 HP** (3 Stone Club hits) and **10 damage**.
 They move faster and are smaller, so they are easier to underestimate.
 
 **They have short sight.** A normal slime notices you within **4 tiles**, a Tiny Slime only
@@ -370,25 +361,23 @@ have **315 HP** and apply movement-based poison on a successful bite.
 
 ### Golems
 
-Golems are bulky stone guardians found in Alumina Cave, Spiral Cavern and Ancient Temple. They deal
-**45 damage** and chase at **42 pixels per second**. **Mercury Golems** in the Special
-Cave deal **55 damage** and chase faster, at **60 pixels per second**.
+Golems are bulky stone guardians found in Alumina Cave, Spiral Cavern and Ancient Temple.
+They deal **45 damage** and chase at **42 pixels per second**.
 
 Newly spawned regular Golems have **200 base HP plus twice one hit of your current
-sword's base damage**; Mercury Golems have **160 base HP plus twice one sword hit**.
-Mercury Edge and temporary Void Power do not change newly spawned armour. Maximum HP is
-set on spawning and persists while they live; older saves preserve their historical armour.
+sword's base damage**. Temporary Void Power does not change newly spawned armour. Maximum HP
+is set on spawning and persists while they live; older saves preserve their historical armour.
 Living Golems in versions 1–5 migrate with both maximum and remaining HP doubled.
 
-After every **10 tiles of actual travel**, either Golem is **disabled for 3 seconds**:
+After every **10 tiles of actual travel**, a regular Golem is **disabled for 3 seconds**:
 it cannot move or deal contact damage, even if you stand next to it. A blue ring and label
 show when it is safe to attack. Hitting a disabled Golem does not push it; attempted
 movement into walls does not count toward its distance. Ancient Golems instead have a fixed
 **490 HP** and deactivate after **20 tiles**.
 
 A defeated regular Golem drops **2 Stone and 3 Bauxite**, with a **1% chance of 1
-Titanium** as well. A Mercury Golem drops **2–4 Mercury**. Drops remain in their cave if
-your bag is full, just like other ground loot. The Temple’s shrine Golem instead drops
+Titanium** as well. Drops remain in their cave if your bag is full, just like other ground
+loot. The Temple’s shrine Golem instead drops
 exactly **2 Diamonds and 5 Stone**, as described above.
 
 ### Drill Moles
@@ -404,7 +393,7 @@ remains intact.
 **Ghosts** drift slowly near gravestones, pass through walls and chase quickly when they
 spot you within **4 tiles**. They can dash in a straight line for **3 tiles at twice their
 chase speed**, then recharge for **7 seconds**. A Ghost deals **10 damage** on contact and
-has **175 HP**: five hits from a Titanium sword. Ghosts are immune to Mercury poison.
+has **175 HP**: five hits from a Titanium sword.
 
 **Grave Diggers** tend graves and occasionally dig to summon **three Ghosts** at once.
 They notice you within **4 tiles** and flee until you attack them; once provoked, they
@@ -419,7 +408,7 @@ Descent and Pitch-Black Depths.
 In the Pitch-Black Depths, these creatures hide as **goop-covered gravestones** until you
 come within **4 tiles**. After emerging, they try to keep their distance and throw bones
 that deal **15 damage**; bones are stopped by walls. A skeleton has **210 HP**, so six
-hits with an unenhanced T4 sword defeat it.
+hits with an unenhanced Titanium sword defeat it.
 
 ### Home Base stations
 
@@ -433,33 +422,39 @@ one item; Shift-click either button to move as many as possible. **Deposit all**
 that doesn't fit in your bag stays in the chest. Storage is included in saves and resets
 when starting a new run.
 
-**The Melter** turns Copper and Iron into matching ingots, and Bauxite into Aluminum:
+**Starting out:** A new run begins with **no equipped tools** and **6 Stone in Storage**.
+Take the Stone from the chest, visit the Forge, and craft a Stone Pickaxe and Stone Club
+for **3 Stone each**. Press **Shift** (or tap the inventory button), select each tool and
+choose **Equip**. The two equipment slots are separate from the 20-slot bag.
 
-1. Choose **Copper**, **Iron** or **Bauxite**, then click the **top slot** to load one.
-2. Click the **bottom slot** to load **1 Coal** as fuel.
-3. Click **Melt**. The menu closes, a flame bursts from the Melter, and the resulting
-   ingot or Aluminum flies over to you and into your bag.
+**The Melter** uses **1 ore and 1 Coal** to make one matching liquid metal. Choose Copper,
+Iron, Silver or Titanium, load ore in the top slot and Coal in the bottom, and click **Melt**.
+The output flies into the bag. Bauxite still melts into Aluminum for the Coin Press. The top
+slot holds one kind of ore at a time; Shift-click to return it before changing ore. A full
+bag cannot consume a melt without room for its output.
 
-The top slot holds one kind of ore at a time. Shift-click it to return its contents before
-switching types; anything that doesn't fit stays in the Melter. The Melt button needs room
-in the bag for the ingot.
+**The Forge** crafts individual, non-stackable tools; there are no sequential upgrades.
+For each tool, bring **3** of the listed material in your bag. Mix Stone, Darkstone and
+Basalt in any combination for Stone tools; melt each metal before crafting its tools.
 
-**The Forge** spends materials on permanent tool upgrades:
+| Material | Cost per tool | Uses | Sword damage | Mining strength |
+| --- | --- | ---: | ---: | --- |
+| Stone | 3 Stone, Darkstone or Basalt | 25 | Stone Club: 10 | Stone |
+| Copper | 3 Liquid Copper | 40 | Copper Sword: 15 | Copper |
+| Iron | 3 Liquid Iron | 55 | Iron Rapier: 30 | Iron |
+| Silver | 3 Liquid Silver | 60 | Silver Saber: 30; **45 vs Ghosts and Grave Diggers** | Same as Iron |
+| Titanium | 3 Liquid Titanium | 80 | Titanium Sword: 35 | Two fewer hits than Iron, minimum one |
+| Obsidian | 3 Obsidian | 75 | No sword | One fewer hit than Titanium, minimum one |
+| Bone | 3 Bone | 55 | Bone Dagger: two hits of 30 | No pickaxe |
 
-| Upgrade | Cost | Effect |
-| --- | --- | --- |
-| Pickaxe T1 → T2 | 3 Copper Ingots | Stone, coal and copper take 1 hit; iron takes 3 |
-| Sword T1 → T2 | 3 Copper Ingots | **15** damage per hit — a normal slime or mole takes 4 hits |
-| Pickaxe T2 → T3 | 3 Iron Ingots | Stone, coal and copper take 1 hit; iron takes 2 |
-| Sword T2 → T3 | 3 Iron Ingots | **30** damage per hit — a normal slime or mole takes 2 hits |
-| Pickaxe T3 → T4 | 3 raw Titanium | Two fewer hits than T3, minimum 1 |
-| Sword T3 → T4 | 3 raw Titanium | **35** damage per hit — a newly spawned normal Golem takes 8 hits |
-| Mercury edge | 3 raw Mercury, once | Permanently poison and slow enemies on sword hits; Ghosts and Venom Spiders are immune |
-
-A tool must reach each tier before upgrading to the next. Your current tiers show on the
-tool belt and in the Forge. Upgrades are kept through death; only resources in the bag are
-lost. A Large Slime has 120 HP, so the 35-damage T4 sword kills it in four hits; a
-newly spawned normal Golem has 270 HP with an unenhanced T4 sword and takes eight.
+A pickaxe consumes **one use per block broken**, not per partial hit. A sword consumes
+**one use only when a swing hits an enemy**; misses cost nothing, and hitting multiple
+enemies still costs only one use. The Bone Dagger strikes twice per click or Space press,
+with each hit as strong as an Iron Rapier, but the pair consumes only one use when it hits.
+The final use works before the tool breaks. Remaining uses
+appear on the tool belt and individual tools keep their own durability. Craft a spare and
+equip it from the inventory. Tool items and equipped tools survive death; resources in the
+bag still follow the usual death penalty.
 
 **The Coin Press** turns **1 raw Copper, Silver or Gold** into its matching coin. It also
 turns **1 Aluminum** into an Aluminum Coin; Bauxite must first be melted into Aluminum.
@@ -493,7 +488,7 @@ rule, and selling gems does not unlock the separate Gold or Aluminum Coin → Co
 
 When your health runs out you wake up in **Home Base** at full health, keeping **half of
 each resource's total** in your bag, rounded to the nearest whole item (`round(7/2)` is 4,
-`round(5/2)` is 3). Tool upgrades, unlocked coin trades, the Storage Chest, and the Melter's
+`round(5/2)` is 3). Crafted tools, unlocked coin trades, the Storage Chest, and the Melter's
 currently loaded coal and ore are untouched. Coins, Aluminum and polished gems in the bag
 are halved like other resources.
 
@@ -515,10 +510,16 @@ Health is top-left and the current area is top-centre. The **tool belt** is bott
 with the pickaxe (`Q`) and sword (`E` — clicking either one works too), and the
 **inventory** sits just below it.
 
-The inventory is ten slots, display only — there is no slot selection and no 1–0 hotkeys.
-Ore is stacked automatically into the first slot with room, 99 per stack, and each slot
-shows the ore's colour and count. Collected items pop up and fly to the player; resources
-that won't fit remain on the ground until there is room and you return to collect them.
+The bag has **20 slots**, with one ten-slot bar shown at a time. Press **−** or tap the
+page button to switch bars. Press **Shift** or tap the inventory button to see both bars,
+then click or tap two slots to swap them (drag-and-drop also works). Select a tool and
+choose **Equip**, or use its equipment slot to swap it in; click an equipped slot with no
+selection to unequip. Select an unwanted item and confirm **Discard** to destroy the entire
+stack or tool. Resource stacks hold up to 99; each tool occupies its own slot and records
+its remaining durability. Tools cannot be put in the resource-only Storage Chest.
+
+There are no 1–0 slot hotkeys. Collected items fly to the player; resources that do not fit
+remain on the ground until there is room.
 
 ## How it is built
 
@@ -539,42 +540,46 @@ Notes on the implementation:
 
 - **Levels** are tile grids (32 px tiles). Stage 1 connects rooms, Stage 2 combines straight
   galleries and openings, Stages 3–5 connect broad chambers, Stage 6 is an open cavern with
-  small rock clumps, Stage 7 forms three coils around a hidden seam, Stage 8 winds
+  small rock clumps, Stage 7 forms three coils, Stage 8 winds
   through grave-lined passages, Stage 9 connects dark chambers, and Stage 10 is a circular
   arena with a central pedestal. Stage 11 joins three large chambers, Stage 12 transitions
-  from rocky caves to straight temple halls and a summonable shrine, and Stage 13 is an
-  abandoned network of mine galleries.
+  from rocky caves to straight temple halls and a summonable shrine, Stage 13 is an
+  abandoned network of mine galleries, and Stage 14 joins warm, steaming caverns.
 - **Ore seeding** converts walls near walkable tiles into each area's rock resources; Stage 6's
   clumps are completely mineable. The outer boundary stays intact. Stage 4's stalagmites are
   separate objects placed only on floor tiles, with routes kept open for players and Large Slimes.
 - **Mining** is hit-based rather than time-based. Iron, Gold, Silver and Bauxite have
-  per-tier hit tables, and partial damage is remembered per tile until you leave and return.
-  The shimmering Titanium seam becomes stairs when mined and resets on re-entry.
+  per-material hit tables, and partial damage is remembered per tile until you leave and return.
+  Ordinary exit covers become stairs when mined and stay open thereafter.
 - **Area resets** restore the original terrain, ore and stalagmites generated for the current
-  run on each return. Stored items, upgrades, machines and uncollected loot are preserved;
-  drops or Prospectors trapped by restored obstacles are moved onto reachable floor.
+  run on each return, except for uncovered ordinary exits. Stored items, tools, machines
+  and uncollected loot are preserved; drops or Prospectors trapped by restored obstacles
+  are moved onto reachable floor.
 - **Save files** are versioned JSON. A complete file is validated before any active state is
   replaced; loading reconstructs the visited areas without triggering their re-entry reset.
-  Version-1 through version-8 saves migrate to version 9 without changing the browser-slot
-  key; old Home coordinates, ground loot, cracks, the secret seam and historic Golem armour
-  are preserved. In version-8 Ancient Mine terrain, Titanium, Quartz and Stone deposits
-  become Diamond, Iron and Basalt respectively, including in the reset snapshot. Items
-  already mined or stored, including uncollected drops, stay unchanged. Poison timers and
+  Version-1 through version-13 saves migrate to version 14 without changing the browser-slot
+  key; old Home coordinates, ground loot, cracks, enhancements and historic Golem armour are
+  preserved. The old Home rock is removed, its stair stays open, and arrival elevators are
+  restored. Version 1–9 tools become full-durability equipped tools; later saves retain
+  individual tool wear. Old copper/iron ingots become the corresponding liquid metal. In
+  version-8 Ancient Mine terrain, Titanium, Quartz and Stone deposits become Diamond, Iron
+  and Basalt respectively, including in the reset snapshot. The new Stage 13 exit keeps any
+  existing cover ore and cracks, or opens if already mined. Items already mined or stored,
+  including uncollected drops, stay unchanged. Poison timers and
   partial ticks, the Warden encounter, Core unlock, Void timers, enemy variants, projectile
   types and shrine cooldown are included, with version-6 Warden health scaled proportionally
   to its new maximum.
-- **Elevators** use visited area records and a saved reactivation flag. Their menu excludes
-  the Special Cave, and a trip uses the same terrain reset and loot relocation as the stairs.
+- **The elevator network** uses visited area records and a saved reactivation flag. Each
+  floor has a lift beside its arrival stair; a trip uses the usual terrain and loot rules.
 - **Moles** ignore interior collisions and roll once when entering a solid tile. Their
   break chance is not repeatedly applied each frame, and destroyed blocks drop nothing.
 - **Prospectors** pathfind to reachable ore, carry what they mine, and switch to combat when
-  the nearby player has treasure. Dynamite targets a fixed tile, with an eight-second throw
-  cooldown and a two-second fuse after it lands.
+  the nearby player has treasure or has attacked them. Dynamite targets a fixed tile, with
+  an eight-second throw cooldown and a two-second fuse after it lands.
 - **Combat** is an arc test: a swing hits everything inside the sword's range whose angle
   is within the arc of your aim (overlapping enemies can always be struck). Golems count
   actual movement and pause without contact damage after ten tiles, or twenty for Ancient
-  Golems. Mercury poison slows enemies and ticks on elapsed time; player poison counts
-  actual voluntary travel. The Warden has three telegraphed attack patterns, repeating
+  Golems. Player poison counts actual voluntary travel. The Warden has three telegraphed attack patterns, repeating
   spike damage and a boss HUD. Natural enemy caps and spawn rates are higher across
   eligible floors.
   Damage numbers and enemy health bars are drawn in world space.
@@ -599,8 +604,8 @@ Notes on the implementation:
   enemy type is a new factory and a branch in the update loop.
 - **More stations** — `level.stations` is just data (`{ kind, x, y }`); `openStation()`
   swaps which panel is visible, so a shop could be a new panel and a branch on `kind`.
-- **Higher tiers** — `state.tools` holds a tier per tool. `pickaxeHits()` maps a rock to
-  the hits your current pickaxe needs, and `tierDamage()` maps the sword tier to damage.
+- **Crafted tools** — `TOOL_MATERIALS` defines uses, mining strength and sword damage.
+  Each inventory or equipment item records its own durability and enhancements.
 
 ## Poking at it
 
@@ -632,6 +637,6 @@ MiningSim.pressCoin('silver') // press one Silver Coin at Home Base
 MiningSim.tradeCoin('silver') // trade a Silver Coin for Coal
 MiningSim.polishGem('ruby')  // polish one Ruby at Home Base
 MiningSim.sellPolishedGem('ruby') // sell it for one Gold Coin
-MiningSim.upgradeTool('pickaxe')
+MiningSim.craftTool('stone', 'pickaxe') // at the Forge
 MiningSim.halveResources() // the death penalty, on demand
 ```

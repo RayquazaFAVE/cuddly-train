@@ -1138,3 +1138,66 @@ kbd {
   .touch-knob { width: 30px; height: 30px; }
   .touch-move-label { top: 5px; font-size: 8px; }
 }
+
+/* Crafted equipment and the two-page inventory. */
+.bag-wrap { display: flex; align-items: center; gap: 5px; }
+.bag-control {
+  min-width: 35px; min-height: 35px; padding: 4px; border: 1px solid #596476;
+  border-radius: 9px; color: #e7dcc3; background: rgba(13, 19, 28, .94);
+  font: inherit; font-size: 12px; font-weight: 800; cursor: pointer;
+}
+.bag-control:hover, .bag-control:focus-visible { border-color: var(--amber); color: #fff; }
+.tool-tier { font-size: 8px; }
+.tool.is-empty .tool-icon { opacity: .2; filter: grayscale(1); }
+.slot.is-tool .gem { display: none; }
+.slot-tool-icon { position: absolute; inset: 0; display: grid; place-items: center; color: var(--tool-color, #ddd); font-size: 22px; line-height: 1; text-shadow: 0 2px 5px #000; }
+.slot:not(.is-tool) .slot-tool-icon { display: none; }
+.inventory-panel { width: min(620px, 100%); max-height: calc(100vh - 20px); overflow-y: auto; }
+.inventory-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.inventory-heading h2 { margin-bottom: 2px; }
+.equipment-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 12px 0; }
+.equipment-slot { display: flex; flex-direction: column; gap: 4px; min-height: 54px; padding: 8px 10px; text-align: left; color: #e8edf1; background: #1d2834; border: 1px solid #627083; border-radius: 8px; cursor: pointer; }
+.equipment-slot strong { font-size: 11px; color: #dfb96d; }
+.equipment-slot span { font-size: 12px; }
+.inventory-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; margin: 12px 0; }
+.inventory-grid .slot { width: 100%; height: auto; aspect-ratio: 1; padding: 0; cursor: pointer; }
+.inventory-grid .slot.is-selected { border-color: var(--amber); box-shadow: 0 0 0 2px rgba(255, 200, 97, .28); }
+.inventory-detail { min-height: 30px; font-size: 12px; color: #d0d9df; }
+.inventory-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inventory-actions .is-hidden { display: none; }
+.inventory-actions button:disabled { opacity: .42; cursor: not-allowed; }
+.inventory-danger { border-color: #a45e5e; color: #ffd4cf; }
+.forge-recipes { display: grid; gap: 5px; margin: 12px 0; }
+.forge-recipe { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 7px; padding: 6px 8px; border: 1px solid #394450; border-radius: 8px; background: rgba(17, 23, 31, .62); }
+.forge-recipe.is-single { grid-template-columns: 1fr auto; }
+.forge-recipe strong { display: block; color: #f5e1bb; font-size: 12px; }
+.forge-recipe small { display: block; color: #a7b4bd; font-size: 10px; }
+.forge-recipe .coin-action { padding: 6px 8px; font-size: 11px; }
+.forge-recipe .coin-action:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 500px) {
+  .bag-wrap { gap: 2px; }
+  .bag-control { min-width: 25px; min-height: 30px; font-size: 10px; padding: 2px; }
+  .bag-wrap .slot { width: clamp(21px, 6.4vw, 34px); height: clamp(21px, 6.4vw, 34px); border-radius: 6px; }
+  .bag-wrap .bag { gap: 2px; padding: 4px; }
+  .inventory-grid { gap: 3px; }
+  .inventory-grid .slot { border-radius: 5px; }
+  .slot-tool-icon { font-size: 16px; }
+  .inventory-panel { padding: 12px; }
+}
+@media (max-height: 360px) {
+  .inventory-panel { padding: 8px 12px; }
+  .inventory-panel .tagline { display: none; }
+  .inventory-heading h2 { font-size: 20px; margin: 0; }
+  .inventory-heading .storage-eyebrow { font-size: 8px; }
+  .equipment-row { margin: 4px 0; }
+  .equipment-slot { min-height: 32px; padding: 3px 7px; font-size: 11px; line-height: 1.1; }
+  .inventory-grid { max-width: 390px; margin: 4px auto; }
+  .inventory-detail { min-height: 14px; margin: 3px 0; font-size: 10px; line-height: 1.2; }
+  .inventory-actions { gap: 4px; }
+  .inventory-actions .coin-action { padding: 4px 6px; font-size: 10px; }
+}
+
+.equipment-slot { white-space: pre-line; }
+
+/* Hidden discoveries are not advertised before the player finds them. */
+.mercury-upgrade.is-hidden, .storage-row.is-hidden { display: none; }

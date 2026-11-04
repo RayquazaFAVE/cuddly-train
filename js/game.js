@@ -67,6 +67,8 @@
   const MOSSY_STONE = 23;
   const DIAMOND = 24;
   const BASALT = 25;
+  const OBSIDIAN = 26;
+  const BONE = 27;
 
   // hits = pickaxe hits needed with the T1 pickaxe; null means indestructible
   const TILES = {
@@ -94,6 +96,8 @@
     [MOSSY_STONE]: { solid: true, hits: 1, drop: 'stone', base: '#59655c' },
     [DIAMOND]: { solid: true, hits: 10, hitsByTier: [10, 8, 6], drop: 'diamond', base: '#435962' },
     [BASALT]: { solid: true, hits: 1, drop: 'basalt', base: '#39404a' },
+    [OBSIDIAN]: { solid: true, hits: 10, hitsByTier: [10, 8, 6], drop: 'obsidian', base: '#312d39' },
+    [BONE]: { solid: true, hits: 3, hitsByTier: [3, 2, 1], drop: 'bone', base: '#554b45' },
     [STAIRS_DOWN]: { solid: false },
     [STAIRS_UP]: { solid: false },
   };
@@ -105,8 +109,8 @@
     iron: { name: 'Iron', color: '#a9c4d1' },
     gold: { name: 'Gold', color: '#f5c650' },
     silver: { name: 'Silver', color: '#e1e8ee' },
-    ingot: { name: 'Copper Ingot', color: '#e8a86a', isIngot: true },
-    ironIngot: { name: 'Iron Ingot', color: '#d4e7ef', isIngot: true },
+    ingot: { name: 'Liquid Copper', color: '#e8a86a', isIngot: true },
+    ironIngot: { name: 'Liquid Iron', color: '#d4e7ef', isIngot: true },
     calcite: { name: 'Calcite', color: '#d9e4c9' },
     bauxite: { name: 'Bauxite', color: '#d78f75' },
     aluminum: { name: 'Aluminum', color: '#e0e6ea', isIngot: true },
@@ -136,11 +140,58 @@
     diamond: { name: 'Diamond', color: '#a5e8f4' },
     polishedDiamond: { name: 'Polished Diamond', color: '#e7ffff', isPolished: true },
     basalt: { name: 'Basalt', color: '#7d8791' },
+    obsidian: { name: 'Obsidian', color: '#8e7a9a' },
+    bone: { name: 'Bone', color: '#e6d8bc' },
+    liquidSilver: { name: 'Liquid Silver', color: '#e1e8ee', isIngot: true },
+    liquidTitanium: { name: 'Liquid Titanium', color: '#b8dde2', isIngot: true },
   };
+
+  // Tools are individual, non-stackable items. Equipped tools live outside
+  // the twenty-slot bag and retain their own remaining durability.
+  const TOOL_MATERIALS = {
+    stone: { name: 'Stone', uses: 25, mining: 1, damage: 10, color: '#aeb9c4', ingredient: null, swordName: 'Stone Club' },
+    copper: { name: 'Copper', uses: 40, mining: 2, damage: 15, color: '#dc9c68', ingredient: 'ingot' },
+    iron: { name: 'Iron', uses: 55, mining: 3, damage: 30, color: '#d5e4ec', ingredient: 'ironIngot', swordName: 'Iron Rapier' },
+    silver: { name: 'Silver', uses: 60, mining: 3, damage: 30, color: '#f0f4fb', ingredient: 'liquidSilver', swordName: 'Silver Saber' },
+    titanium: { name: 'Titanium', uses: 80, mining: 4, damage: 35, color: '#a8e4e7', ingredient: 'liquidTitanium' },
+    obsidian: { name: 'Obsidian', uses: 75, mining: 5, color: '#927f9b', ingredient: 'obsidian', kinds: ['pickaxe'],
+      description: 'One fewer hit than Titanium, minimum one' },
+    bone: { name: 'Bone', uses: 55, damage: 30, color: '#e6d8bc', ingredient: 'bone', kinds: ['sword'],
+      swordName: 'Bone Dagger', swordKey: 'boneDagger', description: 'Two Iron-strength hits for one use' },
+  };
+  const RESOURCE_ITEMS = Object.keys(ITEMS);
+  function toolKey(material, kind) {
+    const spec = Object.hasOwn(TOOL_MATERIALS, material) && TOOL_MATERIALS[material];
+    if (!spec || !['pickaxe', 'sword'].includes(kind) || (spec.kinds && !spec.kinds.includes(kind))) return null;
+    return kind === 'sword' && spec.swordKey ? spec.swordKey : material + (kind === 'pickaxe' ? 'Pickaxe' : 'Sword');
+  }
+  for (const [material, spec] of Object.entries(TOOL_MATERIALS)) {
+    for (const kind of ['pickaxe', 'sword']) {
+      const key = toolKey(material, kind);
+      if (!key) continue;
+      ITEMS[key] = { name: kind === 'sword' && spec.swordName ? spec.swordName : `${spec.name} ${kind === 'pickaxe' ? 'Pickaxe' : 'Sword'}`,
+        color: spec.color, isTool: true, kind, material };
+    }
+  }
+  const STONE_MATERIALS = ['stone', 'darkstone', 'basalt'];
+  function maxToolUses(tool) {
+    const spec = tool && ITEMS[tool.item] && TOOL_MATERIALS[ITEMS[tool.item].material];
+    return spec ? spec.uses + (tool.mercury ? 10 : 0) : 0;
+  }
+  function makeTool(material, kind, mercury = false) {
+    const item = toolKey(material, kind);
+    if (!item || (mercury && kind !== 'sword')) return null;
+    const tool = { item, count: 1, durability: 0, mercury: !!mercury };
+    tool.durability = maxToolUses(tool);
+    return tool;
+  }
+  function toolLabel(tool) {
+    return tool ? `${ITEMS[tool.item].name}${tool.mercury ? ' · Mercury' : ''} · ${tool.durability}/${maxToolUses(tool)}` : 'Empty';
+  }
 
   const MELT_COAL = 1; // coal burned per melt
   const MELT_ORE = 1;
-  const INGOT_FOR_ORE = { copper: 'ingot', iron: 'ironIngot', bauxite: 'aluminum' };
+  const INGOT_FOR_ORE = { copper: 'ingot', iron: 'ironIngot', silver: 'liquidSilver', titanium: 'liquidTitanium', bauxite: 'aluminum' };
   const COINS = {
     copper: { input: 'copper', coin: 'copperCoin', cost: 2, coal: 1 },
     silver: { input: 'silver', coin: 'silverCoin', cost: 1, coal: 1 },
@@ -158,9 +209,8 @@
     diamond: { item: 'aluminumCoin', count: 1 },
   };
   const gemSale = (kind) => GEM_SALES[kind] || { item: 'goldCoin', count: 1 };
-  const UPGRADE_COST = 3; // ingots for T2/T3, raw Titanium for T4
-  const MAX_TIER = 4;
-  // The hidden cave deliberately has no lift or destination button.
+  const MAX_TIER = 4; // only used when validating pre-crafting save files
+  // Only ordinary floors are destinations; the unlisted area stays unadvertised.
   const ELEVATOR_FLOORS = [
     { id: 'home', number: '00', name: 'Home Base' },
     { id: 'stage1', number: '01', name: 'Cave Entrance' },
@@ -176,6 +226,7 @@
     { id: 'stage11', number: '11', name: 'Amethyst Cavern' },
     { id: 'stage12', number: '12', name: 'Ancient Temple' },
     { id: 'stage13', number: '13', name: 'Ancient Mine' },
+    { id: 'stage14', number: '14', name: 'Steaming Stones' },
   ];
 
   /* -------------------------------------------------------------- balance */
@@ -337,6 +388,18 @@
     dock: document.getElementById('dock'),
     toolbelt: document.getElementById('toolbelt'),
     bag: document.getElementById('bag'),
+    bagPage: document.getElementById('bag-page'),
+    bagPageLabel: document.getElementById('bag-page-label'),
+    inventoryOpen: document.getElementById('inventory-open'),
+    inventoryMenu: document.getElementById('inventory-menu'),
+    inventoryClose: document.getElementById('inventory-close'),
+    inventoryGrid: document.getElementById('inventory-grid'),
+    inventoryDetail: document.getElementById('inventory-detail'),
+    inventoryEquip: document.getElementById('inventory-equip'),
+    inventoryDiscard: document.getElementById('inventory-discard'),
+    inventoryCancelDiscard: document.getElementById('inventory-cancel-discard'),
+    equipPickaxe: document.getElementById('equip-pickaxe'),
+    equipSword: document.getElementById('equip-sword'),
     toast: document.getElementById('toast'),
     pauseBtn: document.getElementById('pause-btn'),
     mute: document.getElementById('mute'),
@@ -370,6 +433,8 @@
     inputLabel: document.getElementById('input-label'),
     oreCopper: document.getElementById('ore-copper'),
     oreIron: document.getElementById('ore-iron'),
+    oreSilver: document.getElementById('ore-silver'),
+    oreTitanium: document.getElementById('ore-titanium'),
     oreBauxite: document.getElementById('ore-bauxite'),
     fuelGem: document.getElementById('fuel-gem'),
     fuelCount: document.getElementById('fuel-count'),
@@ -377,16 +442,11 @@
     inputCount: document.getElementById('input-count'),
     meltBtn: document.getElementById('melt-btn'),
     melterHint: document.getElementById('melter-hint'),
-    forgeIngots: document.getElementById('forge-ingots'),
-    forgeIronIngots: document.getElementById('forge-iron-ingots'),
-    forgeTitanium: document.getElementById('forge-titanium'),
+    forgeRecipes: document.getElementById('forge-recipes'),
+    forgeMercury: document.getElementById('forge-mercury'),
     forgeMercuryCount: document.getElementById('forge-mercury-count'),
     upgradeMercury: document.getElementById('upgrade-mercury'),
-    forgePickTier: document.getElementById('forge-pick-tier'),
-    forgeSwordTier: document.getElementById('forge-sword-tier'),
     forgeHint: document.getElementById('forge-hint'),
-    upgradePickaxe: document.getElementById('upgrade-pickaxe'),
-    upgradeSword: document.getElementById('upgrade-sword'),
     pickTier: document.getElementById('pickaxe-tier'),
     swordTier: document.getElementById('sword-tier'),
     over: document.getElementById('over'),
@@ -519,9 +579,9 @@
     time: 0,
     areaIntro: 0,
     tool: 'pickaxe', // pickaxe | sword
-    tools: { pickaxe: 1, sword: 1 }, // tool tiers
-    mercurySword: false, // permanent Mercury poison edge for this run
-    elevatorUnlocked: false, // reactivated at the Stage 7 entrance
+    bagPage: 0, // which ten-slot bar is visible
+    mercuryDiscovered: false, // revealed only after receiving the item
+    elevatorUnlocked: false, // reactivated at Stage 7 or Home after reaching Stage 7
     wardenDefeated: false, // the Core is permanent for the current run
     voidPowerTime: 0,
     voidPowerCooldown: 0,
@@ -546,6 +606,7 @@
     skeletonsSlain: 0,
     transitionLock: 0,
     swingDir: 0,
+    swingDouble: false, // visual trail for the dagger's paired strikes
   };
 
   const player = {
@@ -564,9 +625,10 @@
   const pointer = { x: 0, y: 0, down: false, inside: false };
   const keys = new Set();
 
-  const inventory = new Array(10).fill(null); // { item, count }
-  // The chest belongs to Home Base, not the bag, so death never halves it.
-  const storage = Object.fromEntries(Object.keys(ITEMS).map((item) => [item, 0]));
+  const inventory = new Array(20).fill(null); // resource stacks or individual tools
+  const equipment = { pickaxe: null, sword: null };
+  // Chest holds resources, never individual tools with durability.
+  const storage = Object.fromEntries(RESOURCE_ITEMS.map((item) => [item, 0]));
   const slimes = [];
   const moles = [];
   const spiders = [];
@@ -581,9 +643,12 @@
 
   const levels = {};
   let level = null;
+  // Loading on Stage 13's newly revealed stair must not immediately move the
+  // player to another floor. Require them to step off and onto it again.
+  let resumedStage13Exit = false;
 
   // The top slot holds one ore type at a time; the bottom slot holds coal.
-  const melter = { coal: 0, copper: 0, iron: 0, bauxite: 0, selectedOre: 'copper' };
+  const melter = { coal: 0, copper: 0, iron: 0, silver: 0, titanium: 0, bauxite: 0, selectedOre: 'copper' };
   // Copper is always accepted; other denominations unlock only when pressed.
   const traderUnlocked = { copper: true, silver: false, gold: false, aluminum: false };
 
@@ -628,29 +693,136 @@
     };
   }
 
-  // Install lift entrances alongside both ordinary staircases where present.
-  // This remains decorative walkable floor, so neither saves nor terrain
-  // resets need a new tile type. The secret cave is intentionally excluded.
+  // One lift beside the arrival stairs on each floor; Home has only down stairs.
+  // Elevators are fixtures, not solid tiles, so they never replace saved ore.
   function placeElevators(lv) {
     lv.elevators = [];
-    if (lv.id === 'special') return;
-    for (const stairs of [lv.stairsUp, lv.stairsDown]) {
-      if (!stairs) continue;
-      const sides = [[1, 0], [-1, 0], [0, -1], [0, 1]];
-      const spot = sides.map(([dx, dy]) => ({ tx: stairs.tx + dx, ty: stairs.ty + dy }))
-        .find(({ tx, ty }) => inBounds(lv, tx, ty) && !isSolidInLevel(lv, tx, ty) &&
-          ![STAIRS_UP, STAIRS_DOWN].includes(lv.tiles[idx(lv, tx, ty)]) &&
-          (!lv.originalTiles || (!TILES[lv.originalTiles[idx(lv, tx, ty)]].solid &&
-            !(lv.originalStalagmites && lv.originalStalagmites.has(tileKey(tx, ty))))) &&
-          !lv.elevators.some((lift) => lift.tx === tx && lift.ty === ty));
-      if (spot) lv.elevators.push({ ...spot, x: (spot.tx + 0.5) * TS, y: (spot.ty + 0.5) * TS });
+    const stairs = lv.isBase ? lv.stairsDown : lv.stairsUp;
+    if (!stairs) return;
+    // The spiral's entrance is approached from the west; its western side
+    // keeps the lift within reach of that area's regular arrival position.
+    const sides = lv.id === 'stage7' ? [[-1, 0], [1, 0], [0, -1], [0, 1]] :
+      [[1, 0], [-1, 0], [0, -1], [0, 1]];
+    const avoidsProps = (tx, ty) => {
+      const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
+      return !lv.decor.some((d) => Math.hypot(x - d.x, y - d.y) < 23) &&
+        !(lv.stations || []).some((s) => Math.hypot(x - s.x, y - s.y) < 40) &&
+        (!lv.pedestal || Math.hypot(x - lv.pedestal.x, y - lv.pedestal.y) >= 40) &&
+        (!lv.golemShrine || Math.hypot(x - lv.golemShrine.x, y - lv.golemShrine.y) >= 40);
+    };
+    const usable = (tx, ty, requireReset, avoidProps) => {
+      if (tx <= 0 || ty <= 0 || tx >= lv.w - 1 || ty >= lv.h - 1 || isSolidInLevel(lv, tx, ty)) return false;
+      const at = idx(lv, tx, ty);
+      if ([STAIRS_UP, STAIRS_DOWN].includes(lv.tiles[at]) || (avoidProps && !avoidsProps(tx, ty))) return false;
+      if (requireReset && lv.originalTiles && (TILES[lv.originalTiles[at]].solid ||
+          [STAIRS_UP, STAIRS_DOWN].includes(lv.originalTiles[at]) ||
+          (lv.originalStalagmites && lv.originalStalagmites.has(tileKey(tx, ty))))) return false;
+      return true;
+    };
+    const reachable = reachableOnEntry(lv);
+    const resetView = lv.originalTiles ? { ...lv, tiles: lv.originalTiles,
+      stalagmites: lv.originalStalagmites || new Set() } : lv;
+    const resetReachable = resetView === lv ? reachable : reachableOnEntry(resetView);
+    let spot = sides.map(([dx, dy]) => ({ tx: stairs.tx + dx, ty: stairs.ty + dy }))
+      .find(({ tx, ty }) => usable(tx, ty, true, true) &&
+        reachable[idx(lv, tx, ty)] && resetReachable[idx(lv, tx, ty)]);
+    if (!spot) {
+      // Unusual old saves may have blocked or isolated neighbors. Find the
+      // nearest safe floor without altering terrain or rejecting the save.
+      for (const [requireReset, avoidProps, requireRoute] of
+          [[true, true, true], [true, false, true], [false, false, true], [false, false, false]]) {
+        let bestDistance = Infinity;
+        for (let ty = 1; ty < lv.h - 1; ty++) for (let tx = 1; tx < lv.w - 1; tx++) {
+          const at = idx(lv, tx, ty), distance = Math.abs(tx - stairs.tx) + Math.abs(ty - stairs.ty);
+          if (distance >= bestDistance || (requireRoute && !reachable[at]) ||
+              (requireReset && !resetReachable[at]) || !usable(tx, ty, requireReset, avoidProps)) continue;
+          bestDistance = distance; spot = { tx, ty };
+        }
+        if (spot) break;
+      }
+    }
+    // A completely sealed legacy layout can still use F at its stair; a normal
+    // map always has an unobstructed neighboring tile.
+    if (!spot) spot = { tx: stairs.tx, ty: stairs.ty };
+    lv.elevators.push({ ...spot, x: (spot.tx + 0.5) * TS, y: (spot.ty + 0.5) * TS });
+  }
+
+  // Exit covers blend in with the ordinary rock of their floor. The original
+  // snapshot is updated when a cover is mined, so that particular tile never
+  // returns on re-entry while all the surrounding terrain still resets.
+  function exitCoverTile(lv) {
+    if (lv.id === 'stage9' || lv.id === 'stage10') return DARKSTONE;
+    if (lv.id === 'stage12') return MOSSY_STONE;
+    if (lv.id === 'stage13') return BASALT;
+    return STONE;
+  }
+
+  // Older Ancient Mine saves can have any naturally generated ore in the
+  // new exit position. Keep that ore (and its mining damage) as the cover.
+  function isMineableExitCover(tile) {
+    return !!(TILES[tile] && TILES[tile].solid && TILES[tile].hits);
+  }
+
+  function isCoveredExit(lv, tx, ty) {
+    return !!(lv.stairsDown && lv.originalTiles && tx === lv.stairsDown.tx && ty === lv.stairsDown.ty &&
+      lv.originalTiles[idx(lv, tx, ty)] !== STAIRS_DOWN);
+  }
+
+  // Each exit is worked into its own room: a rock face, tunnel end, masonry
+  // pier, or natural outcrop. Rows are [y offset, first x offset, last x offset]
+  // from the existing stair position. The north side stays open for arrivals.
+  const EXIT_OUTCROPS = {
+    stage1: [[0, -1, -1], [0, 1, 1], [1, -2, 2], [2, -2, 2], [3, -1, 1]],
+    stage2: [[-1, 1, 2], [0, 1, 3], [1, 0, 3]],
+    stage3: [[0, -1, -1], [0, 1, 1], [1, -1, 1], [2, -2, 2], [3, -2, 2], [4, -2, 2]],
+    stage4: [[0, -1, -1], [0, 1, 1], [1, -1, 1], [2, -1, 1], [3, -1, 1], [4, -2, 2], [5, -2, 2]],
+    stage5: [[0, -1, -1], [0, 1, 1], [1, -1, 1], [2, -1, 1], [3, -1, 1], [4, -2, 2], [5, -2, 2]],
+    stage6: [[-1, 1, 3], [0, 1, 3], [1, 0, 3], [2, 1, 3]],
+    stage7: [[-1, 1, 2], [0, 1, 2], [1, 1, 2]],
+    stage8: [[-1, 1, 2], [0, 1, 3], [1, 0, 3]],
+    stage9: [[-1, 1, 3], [0, 1, 5], [1, 0, 5], [2, 2, 4]],
+    stage10: [[-3, -1, 2], [-2, -1, 2], [-1, 1, 2], [0, 1, 2]],
+    stage11: [[-2, 6, 6], [-1, 2, 7], [0, 1, 7], [1, 1, 7], [2, 4, 6]],
+    stage12: [[-2, 2, 6], [-1, 1, 6], [0, 1, 6], [1, 0, 0]],
+    // The Ancient Mine's southern gallery already ends in a natural rock wall.
+    stage13: [[0, -2, -1], [0, 1, 2], [1, -2, 2], [2, -1, 1]],
+  };
+  const SPIRAL_SEAM_OUTCROP = [{ tx: 36, ty: 35 }, { tx: 36, ty: 36 }];
+
+  function exitOutcropCells(lv) {
+    if (!lv.stairsDown || !EXIT_OUTCROPS[lv.id]) return [];
+    const result = [];
+    for (const [dy, left, right] of EXIT_OUTCROPS[lv.id]) {
+      for (let dx = left; dx <= right; dx++) {
+        const tx = lv.stairsDown.tx + dx, ty = lv.stairsDown.ty + dy;
+        if (tx > 0 && ty > 0 && tx < lv.w - 1 && ty < lv.h - 1) result.push({ tx, ty });
+      }
+    }
+    return result;
+  }
+
+  function shapeExitOutcrop(lv) {
+    lv.exitOutcropAdded = new Set();
+    for (const { tx, ty } of exitOutcropCells(lv)) {
+      const cell = idx(lv, tx, ty);
+      if (lv.tiles[cell] !== FLOOR) continue;
+      lv.tiles[cell] = WALL;
+      lv.exitOutcropAdded.add(cell);
     }
   }
 
-  // Keep the layout and this run's random ore distribution as the area's
-  // baseline. Re-entry restores these tiles without resetting inventory or loot.
   function captureOriginalTiles(lv) {
+    // Neighboring face tiles use the same ordinary rock as the cover. Deeper
+    // tiles retain the area's naturally seeded ore and wall materials.
+    if (lv.stairsDown && lv.exitOutcropAdded) {
+      const { tx, ty } = lv.stairsDown;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const cell = idx(lv, tx + dx, ty + dy);
+        if (lv.exitOutcropAdded.has(cell)) lv.tiles[cell] = exitCoverTile(lv);
+      }
+    }
     placeElevators(lv);
+    if (lv.stairsDown && !lv.isBase) lv.tiles[idx(lv, lv.stairsDown.tx, lv.stairsDown.ty)] = exitCoverTile(lv);
     lv.originalTiles = lv.tiles.slice();
     lv.originalStalagmites = new Set(lv.stalagmites);
     return lv;
@@ -1039,7 +1211,7 @@
       [17, 5, 2.6, 1.8], [32, 5, 3.2, 1.9], [54, 5, 2.8, 2.1],
       [8, 15, 2.4, 1.8], [22, 16, 2.8, 2], [39, 15, 3, 1.8], [57, 15, 2.6, 2],
       [23, 26, 2.8, 2], [40, 26, 3.1, 2], [58, 29, 2.8, 2],
-      [7, 33, 2.8, 1.8], [29, 32, 2.7, 2], [52, 37, 3, 2],
+      [7, 33, 2.8, 1.8], [29, 32, 2.7, 2], [48, 37, 3.4, 2.2],
       [33, 40, 2.6, 1.7], [21, 41, 2.5, 1.6], [47, 31, 2.8, 1.8],
     ];
     for (const [cx, cy, rx, ry] of clumps) {
@@ -1096,9 +1268,14 @@
     lv.stairsDown = { tx: 40, ty: 36 };
     lv.downTarget = 'stage8';
     lv.tiles[idx(lv, 40, 36)] = STAIRS_DOWN;
+    // Extend the existing spiral wall before seeding its ore. Its exposed tip
+    // becomes a small Titanium vein, rather than an isolated, conspicuous block.
+    for (const { tx, ty } of SPIRAL_SEAM_OUTCROP) {
+      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.tiles[idx(lv, tx, ty)] = WALL;
+    }
     seedOre(lv, 66, 36);
-    // The hidden seam is a separate destination from the ordinary Stage 8 exit.
     lv.secretTile = { tx: 37, ty: 36 };
+    lv.tiles[idx(lv, 36, 36)] = TITANIUM;
     lv.tiles[idx(lv, lv.secretTile.tx, lv.secretTile.ty)] = TITANIUM;
     for (const [x, y, phase] of [[65, 34, 0.5], [56, 15, 1.2], [21, 11, 2],
       [12, 41, 2.6], [39, 57, 0.7], [55, 32, 2.1], [36, 18, 1.6], [28, 39, 3], [39, 37, 0.4]]) {
@@ -1183,8 +1360,8 @@
   function buildStage10() {
     const lv = makeLevel('stage10', "Warden's Core", 59, 59, false);
     const center = 29;
-    // One large circular arena. Ore lives in its outer wall, leaving the
-    // whole fighting floor and the central pedestal unobstructed.
+    // One large circular arena, with ore around its edge and an open central
+    // fighting floor. The northern rock face incorporates the far exit.
     for (let ty = 1; ty < lv.h - 1; ty++) for (let tx = 1; tx < lv.w - 1; tx++) {
       if (Math.hypot(tx - center, ty - center) <= 24.3) lv.tiles[idx(lv, tx, ty)] = FLOOR;
     }
@@ -1272,7 +1449,12 @@
     lv.stairsUp = { tx: 8, ty: 10 }; lv.upTarget = 'stage12';
     lv.tiles[idx(lv, 8, 10)] = STAIRS_UP;
     lv.spawn = { x: 8.5 * TS, y: 11.6 * TS };
+    lv.stairsDown = { tx: 73, ty: 43 }; lv.downTarget = 'stage14';
+    lv.tiles[idx(lv, 73, 43)] = STAIRS_DOWN;
     seedOre(lv, 8, 10);
+    // Keep the covered stair in a small Basalt vein within the existing wall,
+    // rather than making it the gallery's only block of that material.
+    lv.tiles[idx(lv, 72, 43)] = lv.tiles[idx(lv, 74, 43)] = BASALT;
     for (const [tx, ty] of [[7, 7], [18, 7], [38, 7], [50, 7], [35, 31],
       [49, 31], [67, 27], [75, 27], [8, 38], [22, 38], [8, 47], [22, 47]]) {
       if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'mineSupport', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS });
@@ -1284,6 +1466,34 @@
     }
     for (const [tx, ty, phase] of [[10, 7, 0.3], [39, 8, 1.5], [48, 37, 2.2], [70, 29, 0.8], [10, 42, 2.7]]) {
       if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'lantern', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
+    }
+    return captureOriginalTiles(lv);
+  }
+
+  function buildStage14() {
+    const lv = makeLevel('stage14', 'Steaming Stones', 82, 58, false);
+    // Wide, connected caverns: warm stone and drifting vapour, with no
+    // visible source for the heat.
+    const chambers = [
+      { x: 8, y: 9, rx: 7, ry: 6 }, { x: 27, y: 10, rx: 9, ry: 7 },
+      { x: 48, y: 8, rx: 8, ry: 6 }, { x: 68, y: 13, rx: 8, ry: 7 },
+      { x: 64, y: 30, rx: 9, ry: 7 }, { x: 43, y: 27, rx: 9, ry: 7 },
+      { x: 23, y: 28, rx: 9, ry: 7 }, { x: 10, y: 43, rx: 7, ry: 7 },
+      { x: 31, y: 45, rx: 9, ry: 7 }, { x: 53, y: 45, rx: 8, ry: 7 },
+      { x: 72, y: 46, rx: 6, ry: 6 },
+    ];
+    carveCaverns(lv, chambers, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5],
+      [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [1, 6], [5, 9], [4, 10]]);
+    lv.stairsUp = { tx: 7, ty: 9 }; lv.upTarget = 'stage13';
+    lv.tiles[idx(lv, 7, 9)] = STAIRS_UP;
+    lv.spawn = { x: 7.5 * TS, y: 10.6 * TS };
+    seedOre(lv, 7, 9);
+    for (const [tx, ty, phase] of [[12, 11, 0.2], [25, 8, 1.1], [34, 12, 2.2],
+      [48, 10, 0.8], [67, 15, 1.7], [60, 31, 2.4], [43, 28, 0.4],
+      [23, 30, 1.4], [10, 44, 2.6], [31, 46, 0.9], [53, 46, 2], [71, 45, 1.3]]) {
+      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) {
+        lv.decor.push({ kind: 'steam', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
+      }
     }
     return captureOriginalTiles(lv);
   }
@@ -1398,6 +1608,9 @@
 
   // Seed walls within two tiles of open floor. Each stage has its own ores.
   function seedOre(lv, spawnTx, spawnTy) {
+    // Build the altered wall before ore seeding, so its surface acquires the
+    // same materials as the rest of this floor instead of looking pasted on.
+    shapeExitOutcrop(lv);
     const dist = new Int16Array(lv.w * lv.h).fill(-1);
     const queue = [];
 
@@ -1434,7 +1647,12 @@
 
         const away = Math.hypot(tx - spawnTx, ty - spawnTy);
         const r = Math.random();
-        if (lv.id === 'stage13') {
+        if (lv.id === 'stage14') {
+          if (r < 0.27) lv.tiles[i] = BASALT;
+          else if (r < 0.48) lv.tiles[i] = GOLD;
+          else if (r < 0.75) lv.tiles[i] = OBSIDIAN;
+          else lv.tiles[i] = BONE;
+        } else if (lv.id === 'stage13') {
           if (r < 0.31) lv.tiles[i] = GOLD;
           else if (r < 0.48) lv.tiles[i] = DIAMOND;
           else if (r < 0.61) lv.tiles[i] = IRON;
@@ -1515,6 +1733,7 @@
       stage11: [STONE, QUARTZ, AMETHYST],
       stage12: [GOLD, TITANIUM, MOSSY_STONE, DIAMOND],
       stage13: [GOLD, DIAMOND, MOSSY_STONE, IRON, BASALT],
+      stage14: [BASALT, GOLD, OBSIDIAN, BONE],
       special: [STONE, TITANIUM, IRIDIUM, QUARTZ, MERCURY],
     };
     if (guaranteedOres[lv.id]) {
@@ -1531,6 +1750,19 @@
           break;
         }
       }
+      if (lv.id === 'stage14') {
+        // Even with an extreme random seed, there are enough directly reachable
+        // deposits of each material to make more than one of the new tools.
+        const counts = Object.fromEntries(ores.map((ore) => [ore, 0]));
+        for (let i = 0; i < lv.tiles.length; i++) if (dist[i] === 1 && Object.hasOwn(counts, lv.tiles[i])) counts[lv.tiles[i]]++;
+        for (const wanted of ores) {
+          for (let i = 0; counts[wanted] < 6 && i < lv.tiles.length; i++) {
+            const current = lv.tiles[i];
+            if (dist[i] !== 1 || current === wanted || !Object.hasOwn(counts, current) || counts[current] <= 6) continue;
+            lv.tiles[i] = wanted; counts[current]--; counts[wanted]++;
+          }
+        }
+      }
     }
   }
 
@@ -1539,10 +1771,12 @@
   const STACK_MAX = 99;
 
   function addItem(itemKey, count) {
+    if (!Object.hasOwn(ITEMS, itemKey) || count <= 0) return count;
     let left = count;
+    const toolDef = ITEMS[itemKey].isTool ? ITEMS[itemKey] : null;
     for (let i = 0; i < inventory.length && left > 0; i++) {
       const cell = inventory[i];
-      if (cell && cell.item === itemKey && cell.count < STACK_MAX) {
+      if (!toolDef && cell && cell.item === itemKey && cell.count < STACK_MAX) {
         const move = Math.min(STACK_MAX - cell.count, left);
         cell.count += move;
         left -= move;
@@ -1550,12 +1784,13 @@
     }
     for (let i = 0; i < inventory.length && left > 0; i++) {
       if (!inventory[i]) {
-        const move = Math.min(STACK_MAX, left);
-        inventory[i] = { item: itemKey, count: move };
+        const move = Math.min(toolDef ? 1 : STACK_MAX, left);
+        inventory[i] = toolDef ? makeTool(toolDef.material, toolDef.kind) : { item: itemKey, count: move };
         left -= move;
       }
     }
     if (left !== count) {
+      if (itemKey === 'mercury') state.mercuryDiscovered = true;
       syncBag();
       refreshStation(); // the open Melter/Forge should see new stock immediately
     }
@@ -1571,8 +1806,8 @@
   function inventorySpace(itemKey) {
     let space = 0;
     for (const cell of inventory) {
-      if (!cell) space += STACK_MAX;
-      else if (cell.item === itemKey) space += Math.max(0, STACK_MAX - cell.count);
+      if (!cell) space += ITEMS[itemKey] && ITEMS[itemKey].isTool ? 1 : STACK_MAX;
+      else if (cell.item === itemKey && !ITEMS[itemKey].isTool) space += Math.max(0, STACK_MAX - cell.count);
     }
     return space;
   }
@@ -1639,7 +1874,7 @@
   function halveResources() {
     const totals = new Map();
     for (const cell of inventory) {
-      if (cell) totals.set(cell.item, (totals.get(cell.item) || 0) + cell.count);
+      if (cell && !ITEMS[cell.item].isTool) totals.set(cell.item, (totals.get(cell.item) || 0) + cell.count);
     }
     let lost = 0;
     for (const [item, total] of totals) {
@@ -1651,44 +1886,156 @@
   }
 
   const bagSlots = [];
+  const inventorySlots = [];
+  let selectedInventory = null;
+  let discardArmed = false;
+
+  function makeSlot(tag = 'div') {
+    const slot = document.createElement(tag); slot.className = 'slot';
+    if (tag === 'button') slot.type = 'button';
+    const gem = document.createElement('span'); gem.className = 'gem';
+    const icon = document.createElement('span'); icon.className = 'slot-tool-icon';
+    const count = document.createElement('span'); count.className = 'slot-count';
+    slot.appendChild(gem); slot.appendChild(icon); slot.appendChild(count);
+    return { slot, gem, icon, count };
+  }
+
+  function paintSlot(cell, item) {
+    const def = item && ITEMS[item.item];
+    cell.slot.classList.toggle('has-item', !!def);
+    cell.slot.classList.toggle('is-tool', !!(def && def.isTool));
+    cell.slot.classList.toggle('is-ingot', !!(def && def.isIngot));
+    cell.slot.classList.toggle('is-coin', !!(def && def.isCoin));
+    cell.slot.classList.toggle('is-creature', !!(def && def.isCreature));
+    cell.slot.classList.toggle('is-polished', !!(def && def.isPolished));
+    if (def) {
+      cell.gem.style.setProperty('--gem', def.color);
+      cell.icon.style.setProperty('--tool-color', def.color);
+      cell.icon.textContent = def.isTool ? (def.kind === 'pickaxe' ? '⛏' : '⚔') : '';
+      cell.count.textContent = def.isTool ? String(item.durability) : item.count > 1 ? String(item.count) : '';
+      cell.slot.title = def.isTool ? toolLabel(item) : `${def.name} ×${item.count}`;
+    } else {
+      cell.icon.textContent = cell.count.textContent = '';
+      cell.slot.removeAttribute('title');
+    }
+  }
 
   function buildBag() {
-    el.bag.innerHTML = '';
-    bagSlots.length = 0;
+    el.bag.innerHTML = ''; bagSlots.length = 0;
     for (let i = 0; i < 10; i++) {
-      const slot = document.createElement('div');
-      slot.className = 'slot';
-      const gem = document.createElement('span');
-      gem.className = 'gem';
-      const count = document.createElement('span');
-      count.className = 'slot-count';
-      slot.appendChild(gem);
-      slot.appendChild(count);
-      el.bag.appendChild(slot);
-      bagSlots.push({ slot, gem, count });
+      const cell = makeSlot(); el.bag.appendChild(cell.slot); bagSlots.push(cell);
+    }
+    syncBag();
+  }
+
+  function buildInventory() {
+    el.inventoryGrid.innerHTML = ''; inventorySlots.length = 0;
+    for (let i = 0; i < inventory.length; i++) {
+      const cell = makeSlot('button');
+      cell.slot.addEventListener('click', () => selectInventorySlot(i));
+      cell.slot.addEventListener('dragstart', (event) => {
+        if (inventory[i] && event.dataTransfer) event.dataTransfer.setData('text/plain', String(i));
+      });
+      cell.slot.addEventListener('dragover', (event) => event.preventDefault());
+      cell.slot.addEventListener('drop', (event) => {
+        event.preventDefault();
+        const from = event.dataTransfer ? Number(event.dataTransfer.getData('text/plain')) : -1;
+        if (Number.isInteger(from) && from >= 0 && from < inventory.length && inventory[from]) moveInventoryItem(from, i);
+      });
+      el.inventoryGrid.appendChild(cell.slot); inventorySlots.push(cell);
     }
     syncBag();
   }
 
   function syncBag() {
-    for (let i = 0; i < bagSlots.length; i++) {
-      const cell = bagSlots[i];
-      const item = inventory[i];
-      if (item && ITEMS[item.item]) {
-        cell.slot.classList.add('has-item');
-        cell.slot.classList.toggle('is-ingot', !!ITEMS[item.item].isIngot);
-        cell.slot.classList.toggle('is-coin', !!ITEMS[item.item].isCoin);
-        cell.slot.classList.toggle('is-creature', !!ITEMS[item.item].isCreature);
-        cell.slot.classList.toggle('is-polished', !!ITEMS[item.item].isPolished);
-        cell.gem.style.setProperty('--gem', ITEMS[item.item].color);
-        cell.count.textContent = item.count > 1 ? String(item.count) : '';
-        cell.slot.title = ITEMS[item.item].name;
-      } else {
-        cell.slot.classList.remove('has-item', 'is-ingot', 'is-coin', 'is-creature', 'is-polished');
-        cell.count.textContent = '';
-        cell.slot.removeAttribute('title');
-      }
+    for (let i = 0; i < bagSlots.length; i++) paintSlot(bagSlots[i], inventory[state.bagPage * 10 + i]);
+    if (el.bagPageLabel) el.bagPageLabel.textContent = `${state.bagPage + 1}/2`;
+    for (let i = 0; i < inventorySlots.length; i++) {
+      const cell = inventorySlots[i], item = inventory[i];
+      paintSlot(cell, item);
+      cell.slot.classList.toggle('is-selected', selectedInventory === i);
+      cell.slot.draggable = !!item;
+      cell.slot.setAttribute('aria-label', `Slot ${i + 1}: ${item ? (ITEMS[item.item].isTool ? toolLabel(item) : ITEMS[item.item].name + ' ×' + item.count) : 'empty'}`);
     }
+    if (el.equipPickaxe) el.equipPickaxe.textContent = `Pickaxe · Q\n${toolLabel(equipment.pickaxe)}`;
+    if (el.equipSword) el.equipSword.textContent = `Sword · E\n${toolLabel(equipment.sword)}`;
+    const selected = selectedInventory === null ? null : inventory[selectedInventory];
+    if (el.inventoryEquip) el.inventoryEquip.disabled = !(selected && ITEMS[selected.item].isTool);
+    if (el.inventoryDiscard) {
+      el.inventoryDiscard.disabled = !selected;
+      el.inventoryDiscard.textContent = discardArmed ? 'Confirm discard' : 'Discard selected';
+    }
+    if (el.inventoryCancelDiscard) el.inventoryCancelDiscard.classList.toggle('is-hidden', !discardArmed);
+    if (el.inventoryDetail) el.inventoryDetail.textContent = selected
+      ? (discardArmed ? `Discard all of ${ITEMS[selected.item].name}? This cannot be undone.`
+        : ITEMS[selected.item].isTool ? toolLabel(selected) : `${ITEMS[selected.item].name} ×${selected.count}`)
+      : 'Select an item to move, equip or discard it.';
+    refreshTierBadges();
+  }
+
+  function switchBagPage() {
+    if (state.mode !== 'playing') return false;
+    state.bagPage = 1 - state.bagPage; syncBag(); return true;
+  }
+
+  function moveInventoryItem(from, to) {
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 ||
+        from >= inventory.length || to >= inventory.length || !inventory[from]) return false;
+    [inventory[from], inventory[to]] = [inventory[to], inventory[from]];
+    selectedInventory = null; discardArmed = false; syncBag(); refreshStation(); return true;
+  }
+
+  function selectInventorySlot(index) {
+    if (state.mode !== 'inventory' || index < 0 || index >= inventory.length) return false;
+    if (selectedInventory !== null && selectedInventory !== index) return moveInventoryItem(selectedInventory, index);
+    selectedInventory = selectedInventory === index ? null : (inventory[index] ? index : null);
+    discardArmed = false; syncBag(); return true;
+  }
+
+  function equipInventoryTool(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= inventory.length) return false;
+    const tool = inventory[index], def = tool && ITEMS[tool.item];
+    if (!def || !def.isTool) return false;
+    inventory[index] = equipment[def.kind]; equipment[def.kind] = tool;
+    selectedInventory = null; discardArmed = false;
+    syncBag(); refreshStation(); return true;
+  }
+
+  function unequipTool(kind) {
+    if (!['pickaxe', 'sword'].includes(kind) || !equipment[kind]) return false;
+    const free = inventory.indexOf(null);
+    if (free < 0) { el.inventoryDetail.textContent = 'Your bag is full. Make room before unequipping.'; return false; }
+    inventory[free] = equipment[kind]; equipment[kind] = null;
+    selectedInventory = null; discardArmed = false; syncBag(); refreshStation(); return true;
+  }
+
+  function useEquipmentSlot(kind) {
+    const item = selectedInventory === null ? null : inventory[selectedInventory];
+    if (item && ITEMS[item.item].isTool && ITEMS[item.item].kind === kind) return equipInventoryTool(selectedInventory);
+    if (item) { el.inventoryDetail.textContent = `Select a ${kind} for this slot, or deselect to unequip.`; return false; }
+    return unequipTool(kind);
+  }
+
+  function discardSelectedItem() {
+    if (state.mode !== 'inventory' || selectedInventory === null || !inventory[selectedInventory]) return false;
+    if (!discardArmed) { discardArmed = true; syncBag(); return false; }
+    inventory[selectedInventory] = null; selectedInventory = null; discardArmed = false;
+    syncBag(); refreshStation(); return true;
+  }
+
+  function openInventory() {
+    if (state.mode !== 'playing') return false;
+    state.mode = 'inventory'; selectedInventory = null; discardArmed = false;
+    keys.clear(); clearTouchMove(); pointer.down = false;
+    stage.classList.remove('is-playing'); el.inventoryMenu.classList.remove('is-hidden'); syncBag();
+    return true;
+  }
+
+  function closeInventory() {
+    if (state.mode !== 'inventory') return false;
+    state.mode = 'playing'; selectedInventory = null; discardArmed = false; keys.clear();
+    el.inventoryMenu.classList.add('is-hidden'); stage.classList.add('is-playing'); syncBag(); last = 0;
+    return true;
   }
 
   /* ------------------------------------------------------------ storage */
@@ -1698,7 +2045,8 @@
   function buildStorage() {
     if (!el.storageRows) return;
     el.storageRows.innerHTML = '';
-    for (const [item, def] of Object.entries(ITEMS)) {
+    for (const item of RESOURCE_ITEMS) {
+      const def = ITEMS[item];
       const row = document.createElement('div');
       row.className = 'storage-row';
       const resource = document.createElement('span');
@@ -1753,6 +2101,7 @@
     for (const [item, row] of Object.entries(storageRows)) {
       const inBag = countItem(item);
       const inStorage = storage[item];
+      row.row.classList.toggle('is-hidden', item === 'mercury' && !state.mercuryDiscovered);
       const space = inventorySpace(item);
       row.bag.textContent = String(inBag);
       row.stored.textContent = String(inStorage);
@@ -1839,37 +2188,47 @@
   }
 
   function tierDamage() {
-    return swordDamageFor(state.tools.sword);
+    const sword = equipment.sword;
+    return sword ? TOOL_MATERIALS[ITEMS[sword.item].material].damage : BALANCE.swordDamage;
   }
 
-  function playerSwordDamage() {
-    return tierDamage() * (state.voidPowerTime > 0 ? BALANCE.voidPowerMultiplier : 1);
+  function playerSwordDamage(enemy) {
+    const silverBonus = equipment.sword && ITEMS[equipment.sword.item].material === 'silver' &&
+      enemy && (enemy.kind === 'ghost' || enemy.kind === 'graveDigger') ? 1.5 : 1;
+    return tierDamage() * silverBonus * (state.voidPowerTime > 0 ? BALANCE.voidPowerMultiplier : 1);
   }
 
-  // T4 removes exactly two hits from T3, but never reduces a block below one.
   function pickaxeHits(def) {
-    if (!def.hits) return null;
-    const tier = clamp(state.tools.pickaxe, 1, MAX_TIER);
+    if (!def.hits || !equipment.pickaxe) return null;
+    const power = TOOL_MATERIALS[ITEMS[equipment.pickaxe.item].material].mining;
     const t3 = def.hitsByTier ? def.hitsByTier[2] : 1;
-    if (tier >= 4) return Math.max(1, t3 - 2);
-    if (def.hitsByTier) return def.hitsByTier[tier - 1];
-    return tier >= 2 ? 1 : def.hits;
-  }
-
-  function upgradeMaterial(tier) {
-    if (tier === 1) return 'ingot';
-    if (tier === 2) return 'ironIngot';
-    if (tier === 3) return 'titanium';
-    return null;
+    if (power >= 4) return Math.max(1, t3 - (power - 2));
+    if (def.hitsByTier) return def.hitsByTier[power - 1];
+    return power >= 2 ? 1 : def.hits;
   }
 
   function refreshTierBadges() {
-    for (const [tool, node] of [['pickaxe', el.pickTier], ['sword', el.swordTier]]) {
+    for (const [kind, node] of [['pickaxe', el.pickTier], ['sword', el.swordTier]]) {
       if (!node) continue;
-      const tier = state.tools[tool];
-      node.textContent = 'T' + tier;
-      node.classList.toggle('is-max', tier >= MAX_TIER);
+      const tool = equipment[kind];
+      node.textContent = tool ? `${tool.durability}/${maxToolUses(tool)}` : 'EMPTY';
+      if (toolButtons[kind]) {
+        toolButtons[kind].classList.toggle('is-empty', !tool);
+        toolButtons[kind].title = toolLabel(tool);
+        toolButtons[kind].setAttribute('aria-label', `${kind}: ${toolLabel(tool)}`);
+      }
     }
+  }
+
+  function useTool(kind) {
+    const tool = equipment[kind];
+    if (!tool) return;
+    tool.durability -= 1;
+    if (tool.durability <= 0) {
+      equipment[kind] = null;
+      showToast(`${ITEMS[tool.item].name} broke. Equip another in your inventory.`);
+    }
+    syncBag();
   }
 
   function stationAt(wx, wy) {
@@ -1950,11 +2309,13 @@
   }
 
   function refreshElevator() {
-    const readyToReactivate = !state.elevatorUnlocked && level && level.id === 'stage7';
+    const readyToReactivate = !state.elevatorUnlocked && level && !!levels.stage7 &&
+      (level.id === 'stage7' || level.id === 'home');
     el.elevatorStatus.textContent = state.elevatorUnlocked
-      ? 'Power restored. Choose a floor you have visited.'
-      : readyToReactivate ? 'The Stage 7 controls can restore power to every elevator.'
-        : 'Offline. Reach Stage 7 to reactivate the elevator.';
+      ? 'Power restored. Travel between floors you have visited.'
+      : readyToReactivate ? 'Reactivate the elevator network to travel between visited floors.'
+        : levels.stage7 ? 'Offline. Reactivate an elevator at Stage 7 or Home Base.'
+          : 'Offline. Reach Stage 7 to reactivate the elevator network.';
     el.elevatorActivate.classList.toggle('is-hidden', !readyToReactivate);
     el.elevatorActivate.disabled = !readyToReactivate;
     for (const { floor, button, name, status } of elevatorButtons) {
@@ -1970,24 +2331,24 @@
 
   function activateElevator() {
     if (state.mode !== 'station' || state.openStation !== 'elevator' || !level ||
-        level.id !== 'stage7' || state.elevatorUnlocked) return false;
+        !['home', 'stage7'].includes(level.id) || !levels.stage7 || state.elevatorUnlocked) return false;
     state.elevatorUnlocked = true;
     Sound.forge();
-    showToast('Elevators reactivated on every visited floor!');
+    showToast('Elevator network reactivated!');
     refreshElevator();
     return true;
   }
 
   function travelByElevator(id) {
     if (state.mode !== 'station' || state.openStation !== 'elevator' || !state.elevatorUnlocked ||
-        !ELEVATOR_FLOORS.some((floor) => floor.id === id) || !levels[id] || id === level.id ||
-        !levels[id].elevators.length) return false;
+        !ELEVATOR_FLOORS.some((floor) => floor.id === id) || !levels[id] || id === level.id) return false;
     const destination = ELEVATOR_FLOORS.find((floor) => floor.id === id);
     closeStation();
     enterLevel(id, `Elevator: ${destination.name}`); // normal area resets and loot handling still apply
+    // Arrive beside the staircase at the destination's elevator, not on a stair.
     const landing = level.elevators[0];
-    player.x = camera.x = landing.x;
-    player.y = camera.y = landing.y;
+    player.x = camera.x = landing ? landing.x : level.spawn.x;
+    player.y = camera.y = landing ? landing.y : level.spawn.y;
     state.transitionLock = 0.6;
     return true;
   }
@@ -2093,7 +2454,7 @@
     el.inputGem.style.display = inputReady ? 'block' : 'none';
     el.fuelCount.textContent = fuelReady ? String(melter.coal) : '';
     el.inputCount.textContent = inputReady ? String(melter[ore]) : '';
-    for (const [kind, button] of [['copper', el.oreCopper], ['iron', el.oreIron], ['bauxite', el.oreBauxite]]) {
+    for (const [kind, button] of [['copper', el.oreCopper], ['iron', el.oreIron], ['silver', el.oreSilver], ['titanium', el.oreTitanium], ['bauxite', el.oreBauxite]]) {
       button.classList.toggle('is-active', kind === ore);
       button.setAttribute('aria-pressed', kind === ore ? 'true' : 'false');
     }
@@ -2102,7 +2463,7 @@
     const roomForIngot = inventorySpace(result) > 0;
     el.meltBtn.disabled = !ingredientsReady || !roomForIngot;
     if (ingredientsReady && !roomForIngot) {
-      el.melterHint.textContent = 'Your bag is full. Make room for the ingot first.';
+      el.melterHint.textContent = 'Your bag is full. Make room for the output first.';
     } else if (ingredientsReady) {
       el.melterHint.textContent = `Ready! One coal and one ${ore} make one ${ITEMS[result].name}.`;
     } else if (!fuelReady && !inputReady) {
@@ -2114,29 +2475,13 @@
     }
 
     // --- forge ---
-    el.forgeIngots.textContent = String(countItem('ingot'));
-    el.forgeIronIngots.textContent = String(countItem('ironIngot'));
-    el.forgeTitanium.textContent = String(countItem('titanium'));
+    el.forgeMercury.classList.toggle('is-hidden', !state.mercuryDiscovered);
+    for (const [material, row] of Object.entries(forgeUi)) {
+      for (const [kind, button] of Object.entries(row)) button.disabled = !planToolCraft(material, kind);
+    }
     el.forgeMercuryCount.textContent = `${countItem('mercury')} Mercury in bag`;
-    el.upgradeMercury.disabled = state.mercurySword || countItem('mercury') < 3;
-    el.upgradeMercury.textContent = state.mercurySword ? 'Applied' : '3 Mercury';
-    for (const [tool, tierNode, btn] of [
-      ['pickaxe', el.forgePickTier, el.upgradePickaxe],
-      ['sword', el.forgeSwordTier, el.upgradeSword],
-    ]) {
-      const tier = state.tools[tool];
-      const material = upgradeMaterial(tier);
-      tierNode.textContent = 'T' + tier;
-      tierNode.classList.toggle('is-max', tier >= MAX_TIER);
-      btn.disabled = !material || countItem(material) < UPGRADE_COST;
-      const label = material === 'ingot' ? 'copper' : material === 'ironIngot' ? 'iron' : 'titanium';
-      btn.textContent = material ? `Upgrade · 3 ${label}` : 'Maxed';
-    }
-    if (state.tools.pickaxe >= MAX_TIER && state.tools.sword >= MAX_TIER) {
-      el.forgeHint.textContent = 'Both tools are as good as this forge can make them.';
-    } else {
-      el.forgeHint.textContent = 'T4 pickaxes need two fewer hits than T3, down to one.';
-    }
+    el.upgradeMercury.disabled = !equipment.sword || equipment.sword.mercury || countItem('mercury') < 3;
+    el.upgradeMercury.textContent = equipment.sword && equipment.sword.mercury ? 'Applied' : '3 Mercury';
 
     refreshTierBadges();
     refreshStorage();
@@ -2288,30 +2633,74 @@
     return true;
   }
 
-  function upgradeMercurySword() {
-    if (state.mercurySword || countItem('mercury') < 3) return false;
-    removeItem('mercury', 3);
-    state.mercurySword = true;
-    Sound.forge();
-    showToast('Mercury edge: sword hits now poison enemies!');
-    refreshStation();
+  const forgeUi = {};
+  function buildForge() {
+    el.forgeRecipes.innerHTML = '';
+    for (const [material, spec] of Object.entries(TOOL_MATERIALS)) {
+      const row = document.createElement('div'); row.className = 'forge-recipe';
+      if (spec.kinds && spec.kinds.length === 1) row.classList.add('is-single');
+      const detail = document.createElement('span');
+      const title = document.createElement('strong'); title.textContent = `${spec.name} · ${spec.uses} uses`;
+      const text = document.createElement('small');
+      text.textContent = material === 'stone' ? '3 Stone, Darkstone or Basalt' : `3 ${ITEMS[spec.ingredient].name}`;
+      detail.appendChild(title); detail.appendChild(text);
+      if (spec.description) {
+        const description = document.createElement('small'); description.textContent = spec.description; detail.appendChild(description);
+      }
+      row.appendChild(detail);
+      const controls = {};
+      for (const kind of ['pickaxe', 'sword']) {
+        const key = toolKey(material, kind);
+        if (!key) continue;
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'coin-action';
+        button.textContent = kind === 'pickaxe' ? 'Pickaxe' : spec.swordName ? spec.swordName.slice(spec.name.length + 1) : 'Sword';
+        button.setAttribute('aria-label', `Craft ${ITEMS[key].name}`);
+        button.addEventListener('click', () => craftTool(material, kind));
+        row.appendChild(button); controls[kind] = button;
+      }
+      forgeUi[material] = controls; el.forgeRecipes.appendChild(row);
+    }
+  }
+
+  // Plan on a copy: a full bag can craft if spending ingredients opens a slot,
+  // but never consumes ingredients if the finished tool has nowhere to go.
+  function planToolCraft(material, kind) {
+    if (!toolKey(material, kind)) return null;
+    const bag = inventory.map((cell) => cell ? { ...cell } : null);
+    const ingredients = material === 'stone' ? STONE_MATERIALS : [TOOL_MATERIALS[material].ingredient];
+    let remaining = 3;
+    const sources = bag.map((cell, index) => ({cell, index}))
+      .filter(({cell}) => cell && ingredients.includes(cell.item)).sort((a, b) => a.cell.count - b.cell.count);
+    for (const {index} of sources) {
+      const amount = Math.min(remaining, bag[index].count);
+      bag[index].count -= amount; remaining -= amount;
+      if (!bag[index].count) bag[index] = null;
+      if (!remaining) break;
+    }
+    if (remaining) return null;
+    const free = bag.indexOf(null);
+    if (free < 0) return null;
+    bag[free] = makeTool(material, kind);
+    return bag;
+  }
+
+  function craftTool(material, kind) {
+    if (!level || !level.isBase || state.mode !== 'station' || state.openStation !== 'forge') return false;
+    const plan = planToolCraft(material, kind);
+    if (!plan) { el.forgeHint.textContent = 'Need 3 matching materials and room for the tool.'; return false; }
+    commitExchange(plan); refreshStation(); Sound.forge();
+    el.forgeHint.textContent = `Crafted ${ITEMS[toolKey(material, kind)].name}. Open your inventory to equip it.`;
     return true;
   }
 
-  function upgradeTool(tool) {
-    if (!Object.hasOwn(state.tools, tool)) return false;
-    const material = upgradeMaterial(state.tools[tool]);
-    if (!material) return false;
-    if (countItem(material) < UPGRADE_COST) {
-      el.forgeHint.textContent = `Needs 3 ${ITEMS[material].name}${material === 'titanium' ? '' : 's'}.`;
-      return false;
-    }
-    removeItem(material, UPGRADE_COST);
-    state.tools[tool] += 1;
-    Sound.forge();
-    showToast(`${tool === 'pickaxe' ? 'Pickaxe' : 'Sword'} upgraded to T${state.tools[tool]}!`);
-    refreshStation();
-    return true;
+  function upgradeMercurySword() {
+    const sword = equipment.sword;
+    if (!level || !level.isBase || state.mode !== 'station' || state.openStation !== 'forge' ||
+        !sword || sword.mercury || countItem('mercury') < 3) return false;
+    removeItem('mercury', 3);
+    sword.mercury = true; sword.durability = maxToolUses(sword);
+    Sound.forge(); showToast('Mercury edge applied: +10 uses and fully repaired!');
+    syncBag(); refreshStation(); return true;
   }
 
   /* ---------------------------------------------------------------- input */
@@ -2381,6 +2770,15 @@
     keys.add(e.code);
 
     switch (e.code) {
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        if (state.mode === 'playing') { e.preventDefault(); openInventory(); }
+        else if (state.mode === 'inventory') { e.preventDefault(); closeInventory(); }
+        break;
+      case 'Minus':
+      case 'NumpadSubtract':
+        if (state.mode === 'playing') { e.preventDefault(); switchBagPage(); }
+        break;
       case 'KeyQ': selectTool('pickaxe'); break;
       case 'KeyE': selectTool('sword'); break;
       case 'KeyF':
@@ -2404,6 +2802,7 @@
         break;
       case 'Escape':
         if (state.mode === 'station') closeStation();
+        else if (state.mode === 'inventory') closeInventory();
         else if (state.mode === 'playing') pauseGame(true);
         else if (state.mode === 'paused') resumeGame();
         break;
@@ -2437,9 +2836,20 @@
     Sound.init();
     if (state.mode !== 'playing' || e.button !== 0) return;
 
-    // Lift buttons work in every connected area; stations remain in Home Base.
     const w = screenToWorld(pointer.x, pointer.y);
+    // Lifts can overlap the edge of neighboring rock visually. A click on a
+    // reachable mineable tile should still swing, rather than open the lift.
+    if (state.tool === 'pickaxe' && pickaxeTarget()) {
+      swing();
+      return;
+    }
     const lift = elevatorAt(w.x, w.y);
+    // If an enemy is standing in front of a lift, clicking that enemy should
+    // attack it. Clicking the unoccupied lift (or pressing F) still opens it.
+    if (lift && state.tool === 'sword' && swordTargetAt(w.x, w.y)) {
+      swing();
+      return;
+    }
     if (lift && useElevator(lift)) return;
     if (level.pedestal && Math.hypot(w.x - level.pedestal.x, w.y - level.pedestal.y) <= 34 && useWardenPedestal()) return;
     if (level.golemShrine && Math.hypot(w.x - level.golemShrine.x, w.y - level.golemShrine.y) <= 36 && useGolemShrine()) return;
@@ -2494,9 +2904,11 @@
 
   function swing() {
     if (state.cooldown > 0 || state.mode !== 'playing') return;
+    if (!equipment[state.tool]) { showToast(`Equip a ${state.tool} in your inventory first.`); return; }
     Sound.init();
 
     if (state.tool === 'pickaxe') {
+      state.swingDouble = false;
       state.cooldown = BALANCE.pickaxeCooldown;
       state.swingDir = aimAngle();
       hitTile();
@@ -2504,7 +2916,13 @@
       state.cooldown = BALANCE.swordCooldown;
       state.swingDir = aimAngle();
       Sound.swing();
-      swordSweep();
+      // A dagger activation consists of two complete strikes, but the pair
+      // consumes only one use, and a miss still costs nothing.
+      const dagger = ITEMS[equipment.sword.item].material === 'bone';
+      state.swingDouble = dagger;
+      let hit = swordSweep();
+      if (dagger) hit = swordSweep() || hit;
+      if (hit) useTool('sword');
     }
   }
 
@@ -2536,8 +2954,11 @@
     level.damage.delete(key);
     const secretSeam = level.secretTile && tx === level.secretTile.tx && ty === level.secretTile.ty && t === TITANIUM;
     if (stalagmite) level.stalagmites.delete(key);
-    else setTile(tx, ty, secretSeam ? STAIRS_DOWN : FLOOR);
-    if (secretSeam) showToast('The seam reveals a hidden staircase!');
+    else if (isCoveredExit(level, tx, ty)) {
+      setTile(tx, ty, STAIRS_DOWN);
+      level.originalTiles[idx(level, tx, ty)] = STAIRS_DOWN;
+    } else setTile(tx, ty, secretSeam ? STAIRS_DOWN : FLOOR);
+    useTool('pickaxe');
 
     if (def.drop) {
       const amount = ['stone', 'darkstone', 'basalt'].includes(def.drop) ? randInt(1, 2) : 1;
@@ -2550,14 +2971,24 @@
 
   /* ---------------------------------------------------------------- combat */
 
+  function swordTargets() {
+    return [...slimes, ...moles, ...spiders, ...golems, ...level.prospectors,
+      ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : [])];
+  }
+
+  function swordTargetAt(x, y) {
+    return swordTargets().some((enemy) => !enemy.dead &&
+      Math.hypot(enemy.x - x, enemy.y - y) <= enemy.r &&
+      Math.hypot(enemy.x - player.x, enemy.y - player.y) <= BALANCE.swordRange + enemy.r);
+  }
+
   function swordSweep() {
     const aim = state.swingDir;
     let hitAny = false;
 
     // Snapshot all enemies: a slime's newly split children cannot be hit by
     // the same swing, and a prospector's loot is dropped exactly once.
-    for (const s of [...slimes, ...moles, ...spiders, ...golems, ...level.prospectors,
-      ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : [])]) {
+    for (const s of swordTargets()) {
       if (s.dead) continue;
       const dx = s.x - player.x;
       const dy = s.y - player.y;
@@ -2572,19 +3003,21 @@
       if (diff > BALANCE.swordArc && dist > 6) continue;
 
       hitAny = true;
-      if (s.kind === 'mole') damageMole(s, playerSwordDamage(), ang);
-      else if (s.kind === 'spider' || s.kind === 'crabock') damageSpider(s, playerSwordDamage(), ang);
-      else if (s.kind === 'golem') damageGolem(s, playerSwordDamage(), ang);
-      else if (s.kind === 'prospector') damageProspector(s, playerSwordDamage(), ang);
-      else if (s.kind === 'ghost') damageGhost(s, playerSwordDamage(), ang);
-      else if (s.kind === 'graveDigger') damageGraveDigger(s, playerSwordDamage(), ang, true);
-      else if (s.kind === 'infectedSkeleton' || s.kind === 'skeleton') damageInfectedSkeleton(s, playerSwordDamage(), ang);
-      else if (s.kind === 'warden') damageWarden(s, playerSwordDamage());
-      else damageSlime(s, playerSwordDamage(), ang);
-      if (state.mercurySword && !s.dead) inflictEnemyPoison(s);
+      const damage = playerSwordDamage(s);
+      if (s.kind === 'mole') damageMole(s, damage, ang);
+      else if (s.kind === 'spider' || s.kind === 'crabock') damageSpider(s, damage, ang);
+      else if (s.kind === 'golem') damageGolem(s, damage, ang);
+      else if (s.kind === 'prospector') damageProspector(s, damage, ang);
+      else if (s.kind === 'ghost') damageGhost(s, damage, ang);
+      else if (s.kind === 'graveDigger') damageGraveDigger(s, damage, ang, true);
+      else if (s.kind === 'infectedSkeleton' || s.kind === 'skeleton') damageInfectedSkeleton(s, damage, ang);
+      else if (s.kind === 'warden') damageWarden(s, damage);
+      else damageSlime(s, damage, ang);
+      if (equipment.sword && equipment.sword.mercury && !s.dead) inflictEnemyPoison(s);
     }
 
     if (hitAny) Sound.swordHit();
+    return hitAny;
   }
 
   function damageSlime(s, amount, angle, poison = false) {
@@ -2730,6 +3163,7 @@
 
   function damageProspector(prospector, amount, angle, poison = false) {
     if (prospector.dead) return;
+    if (!poison) prospector.provoked = true;
     prospector.hp -= amount;
     prospector.flash = 0.16;
     if (!poison) {
@@ -3089,7 +3523,8 @@
     const tile = getTile(tx, ty);
     if (!TILES[tile].solid || tx <= 0 || ty <= 0 || tx >= level.w - 1 || ty >= level.h - 1) return;
     // Only the player's pickaxe can uncover the special cave's entrance.
-    if (level.secretTile && tx === level.secretTile.tx && ty === level.secretTile.ty) return;
+    if ((level.secretTile && tx === level.secretTile.tx && ty === level.secretTile.ty) ||
+        isCoveredExit(level, tx, ty)) return;
 
     // Roll once per entered block, not once per frame spent inside it. The
     // outer boundary is always protected, but interior rock and walls can break.
@@ -4112,7 +4547,7 @@
       haul: { gold: 0, silver: 0 },
       dead: false, flash: 0, attackCd: 0, throwCd: 0,
       knockX: 0, knockY: 0, facing: 0, walk: 0, swingTime: 0,
-      chasing: false, mining: false, mineProgress: 0, mineTick: 0,
+      provoked: false, chasing: false, mining: false, mineProgress: 0, mineTick: 0,
       oreTarget: null, scanTimer: 0, stuckTime: 0,
       wanderAngle: rand(0, TAU), wanderTimer: rand(0.8, 2.8),
       chaseRoute: [], chaseRouteIndex: 0, chaseGoal: '', chasePathTimer: 0,
@@ -4120,7 +4555,7 @@
   }
 
   function spawnProspectorAwayFromPlayer() {
-    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13'].includes(level.id)) return null;
+    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13', 'stage14'].includes(level.id)) return null;
     const p = playerTile();
     for (let attempt = 0; attempt < 90; attempt++) {
       const tx = randInt(1, level.w - 2);
@@ -4130,7 +4565,7 @@
       const x = (tx + 0.5) * TS;
       const y = (ty + 0.5) * TS;
       if (collidesAt(x, y, BALANCE.prospectorRadius)) continue;
-      const prospector = makeProspector(x, y, level.id === 'stage13');
+      const prospector = makeProspector(x, y, level.id === 'stage13' || level.id === 'stage14');
       level.prospectors.push(prospector);
       burst(x, y, 8, ['#9b876a', '#d4b980', '#f8dc85'], 75, 0.4, 0.08);
       return prospector;
@@ -4192,7 +4627,7 @@
     for (let ty = sy - 4; ty <= sy + 4; ty++) {
       for (let tx = sx - 4; tx <= sx + 4; tx++) {
         const tile = getTile(tx, ty);
-        if (tile !== GOLD && tile !== SILVER) continue;
+        if ((tile !== GOLD && tile !== SILVER) || isCoveredExit(level, tx, ty)) continue;
         const distance = Math.hypot((tx + 0.5) * TS - prospector.x, (ty + 0.5) * TS - prospector.y);
         if (distance <= BALANCE.prospectorDetect) ores.push({ tx, ty, tile, distance });
       }
@@ -4230,6 +4665,7 @@
         const ty = ore.ty + dy;
         const tile = getTile(tx, ty);
         if (tile !== STONE && tile !== MOSSY_STONE && tile !== BASALT && tile !== GOLD && tile !== SILVER) continue;
+        if (isCoveredExit(level, tx, ty)) continue;
         const best = accessibleSide(tx, ty);
         if (best && (!obstruction || best.distance < obstruction.best.distance)) {
           obstruction = { tile: { tx, ty, tile }, best };
@@ -4318,7 +4754,7 @@
   }
 
   function updateProspectors(dt) {
-    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13'].includes(level.id)) return;
+    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13', 'stage14'].includes(level.id)) return;
     const alive = level.prospectors.filter((prospector) => !prospector.dead).length;
     if (alive < BALANCE.maxProspectors) {
       level.prospectorTimer -= dt;
@@ -4342,12 +4778,12 @@
       const dx = player.x - prospector.x;
       const dy = player.y - prospector.y;
       const distance = Math.hypot(dx, dy);
-      prospector.chasing = carriesTreasure && distance <= BALANCE.prospectorDetect;
+      prospector.chasing = (carriesTreasure || prospector.provoked) && distance <= BALANCE.prospectorDetect;
       let direction = null;
       let speed = prospector.speed * 0.5; // the same amble as a wandering slime
 
       if (prospector.chasing) {
-        // A visible player carrying treasure always interrupts ore mining.
+        // Treasure or a direct attack makes this Prospector hostile.
         prospector.oreTarget = null;
         prospector.mineProgress = 0;
         prospector.scanTimer = 0;
@@ -4361,7 +4797,8 @@
         }
       } else {
         const target = prospector.oreTarget;
-        if (target && getTile(target.tx, target.ty) !== target.tile) {
+        if (target && (isCoveredExit(level, target.tx, target.ty) || getTile(target.tx, target.ty) !== target.tile)) {
+          // A restored or stale route must never let an NPC remove an exit cover.
           prospector.oreTarget = null;
           prospector.mineProgress = 0;
           prospector.scanTimer = 0;
@@ -4592,6 +5029,11 @@
   }
 
   function updateTransition(dt) {
+    if (resumedStage13Exit) {
+      const p = playerTile();
+      if (level.id === 'stage13' && p.tx === level.stairsDown.tx && p.ty === level.stairsDown.ty) return;
+      resumedStage13Exit = false;
+    }
     if (state.transitionLock > 0) {
       state.transitionLock -= dt;
       return;
@@ -4617,6 +5059,7 @@
       stage11: { kicker: 'Stage 11', subtitle: 'The shimmering purple crystals line the walls' },
       stage12: { kicker: 'Stage 12', subtitle: 'This ancient place is strangely deep beneath the surface' },
       stage13: { kicker: 'Stage 13', subtitle: 'The ancient people appeared to be miners, but something stopped them' },
+      stage14: { kicker: 'Stage 14', subtitle: 'The walls here are warmed by an unseen source' },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -4691,6 +5134,7 @@
     lv.stalagmites.clear();
     for (const key of lv.originalStalagmites) lv.stalagmites.add(key);
     lv.damage.clear();
+    placeElevators(lv); // saved or mined surroundings may have changed
     const reachable = reachableOnEntry(lv);
     const isReachable = (x, y) => {
       const tx = Math.floor(x / TS);
@@ -4742,8 +5186,10 @@
     if (id === 'stage11' && !levels.stage11) levels.stage11 = buildStage11();
     if (id === 'stage12' && !levels.stage12) levels.stage12 = buildStage12();
     if (id === 'stage13' && !levels.stage13) levels.stage13 = buildStage13();
+    if (id === 'stage14' && !levels.stage14) levels.stage14 = buildStage14();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
+    if (!prev || id !== prev.id) resumedStage13Exit = false;
     if (prev && id !== prev.id) {
       // Finish items already flying toward the player before changing maps.
       // Anything that won't fit remains on its original floor, never deleted.
@@ -4798,7 +5244,6 @@
 
     showAreaName(level);
     if (message) showToast(message);
-    else if (id === 'stage7' && prev && prev.id === 'stage6') showToast('A strange shimmer waits at the spiral\'s heart.');
     else clearToast();
     Sound.stairs();
   }
@@ -5077,8 +5522,8 @@
   }
 
   let toastTimer = 0;
-  function showToast(text) {
-    toastTimer = 2;
+  function showToast(text, duration = 2) {
+    toastTimer = duration;
     el.toast.textContent = text;
     el.toast.classList.add('is-on');
   }
@@ -5194,12 +5639,13 @@
   function drawStairCaption(x, y, tx, ty, down) {
     if (Math.hypot(player.x - (tx + 0.5) * TS, player.y - (ty + 0.5) * TS) > 110) return;
     const hidden = down && level.secretTile && tx === level.secretTile.tx && ty === level.secretTile.ty;
-    const target = hidden ? 'special' : down ? level.downTarget : level.upTarget;
+    if (hidden) return; // do not advertise the destination outside it
+    const target = down ? level.downTarget : level.upTarget;
     const name = { home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
       stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
       stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
       stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-      stage12: 'Ancient Temple', stage13: 'Ancient Mine', special: 'Special Cave' }[target];
+      stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones' }[target];
     if (!name) return;
     ctx.save();
     ctx.textAlign = 'center';
@@ -5222,7 +5668,8 @@
       ctx.fillStyle = 'rgba(255, 210, 150, 0.045)';
       ctx.fillRect(x + 3, y + 4 + (h * 12) % 14, 6, 2);
     } else {
-      ctx.fillStyle = level.id === 'stage13' ? (h > 0.5 ? '#3b3b30' : '#30342a')
+      ctx.fillStyle = level.id === 'stage14' ? (h > 0.5 ? '#413936' : '#37312f')
+        : level.id === 'stage13' ? (h > 0.5 ? '#3b3b30' : '#30342a')
         : level.id === 'stage12' && tx >= 40 ? (h > 0.5 ? '#4a4438' : '#403d34')
         : level.id === 'stage12' ? (h > 0.5 ? '#303832' : '#29312d')
         : level.id === 'stage11' ? (h > 0.5 ? '#382d47' : '#30263e')
@@ -5387,8 +5834,9 @@
         ctx.arc(nx - r * 0.35, ny - r * 0.38, r * 0.28, 0, TAU);
         ctx.fill();
       }
-    } else if ([COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, BLACK_AMETHYST, AMETHYST, DIAMOND].includes(t)) {
-      const palette = t === DIAMOND ? ['#38626e', '#a4e9f1', '#ffffff']
+    } else if ([COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, BLACK_AMETHYST, AMETHYST, DIAMOND, OBSIDIAN].includes(t)) {
+      const palette = t === OBSIDIAN ? ['#211923', '#786383', '#c9b5ce']
+        : t === DIAMOND ? ['#38626e', '#a4e9f1', '#ffffff']
         : t === AMETHYST ? ['#593384', '#bd82ec', '#f7ddff']
         : t === BLACK_AMETHYST ? ['#241235', '#78469c', '#d6b2f4']
         : t === SAPPHIRE ? ['#163b87', '#4385e6', '#c9edff']
@@ -5416,6 +5864,14 @@
         ctx.fillStyle = palette[2];
         ctx.beginPath(); ctx.ellipse(nx - r * 0.3, ny - r * 0.35, r * 0.35, r * 0.22, -0.4, 0, TAU); ctx.fill();
       }
+    } else if (t === BONE) {
+      // Pale fossil fragments stand out against the warm, dark stone.
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = '#e0ceb0';
+      ctx.beginPath(); ctx.moveTo(x + 7, y + 11); ctx.lineTo(x + 21, y + 19);
+      ctx.moveTo(x + 12, y + 24); ctx.lineTo(x + 23, y + 9); ctx.stroke();
+      ctx.fillStyle = '#f0e4cf'; ctx.beginPath();
+      for (const [dx, dy] of [[7, 10], [21, 20], [12, 24], [23, 9]]) ctx.arc(x + dx, y + dy, 2.2, 0, TAU);
+      ctx.fill(); ctx.restore();
     } else if (t === MOSSY_STONE) {
       // The green covering is cosmetic: mining it yields ordinary Stone.
       ctx.fillStyle = '#4e8054'; ctx.fillRect(x + 3, y + 5, 13, 4); ctx.fillRect(x + 17, y + 18, 11, 5);
@@ -5512,25 +5968,6 @@
       }
     }
 
-    // The unusual Titanium seam is discoverable without revealing the cave.
-    if (t === TITANIUM && level.secretTile && tx === level.secretTile.tx && ty === level.secretTile.ty) {
-      ctx.save();
-      const glow = 0.55 + Math.sin(state.time * 3) * 0.2;
-      ctx.strokeStyle = `rgba(190, 250, 243, ${glow})`;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x + 2, y + 2, TS - 4, TS - 4);
-      ctx.fillStyle = '#e9fffb';
-      ctx.beginPath(); ctx.moveTo(x + 25, y + 3); ctx.lineTo(x + 27, y + 8);
-      ctx.lineTo(x + 31, y + 10); ctx.lineTo(x + 27, y + 12);
-      ctx.lineTo(x + 25, y + 17); ctx.lineTo(x + 23, y + 12);
-      ctx.lineTo(x + 19, y + 10); ctx.lineTo(x + 23, y + 8); ctx.closePath(); ctx.fill();
-      if (Math.hypot(player.x - (tx + 0.5) * TS, player.y - (ty + 0.5) * TS) < 100) {
-        ctx.textAlign = 'center'; ctx.font = '800 10px ui-rounded, system-ui, sans-serif';
-        ctx.shadowColor = '#000'; ctx.shadowBlur = 5; ctx.fillText('Shimmering Titanium', x + 16, y - 6);
-      }
-      ctx.restore();
-    }
-
     // cracks from a pickaxe hit that did not finish the job
     const taken = level.damage.get(tx + ',' + ty) || 0;
     if (taken > 0 && def.hits > 1) {
@@ -5583,7 +6020,7 @@
       const x = lift.x + ox, y = lift.y + oy;
       if (x < -70 || y < -90 || x > W + 70 || y > H + 70) continue;
       const powered = state.elevatorUnlocked;
-      const ready = !powered && level.id === 'stage7';
+      const ready = !powered && !!levels.stage7 && (level.id === 'stage7' || level.id === 'home');
       const near = Math.hypot(player.x - lift.x, player.y - lift.y) <= 2.5 * TS;
       ctx.save();
       ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
@@ -5901,6 +6338,19 @@
           ctx.fillStyle = 'rgba(81, 158, 90, 0.65)';
           ctx.beginPath(); ctx.ellipse(x, y + 10, 15, 4, 0, 0, TAU); ctx.fill();
         }
+      } else if (d.kind === 'steam') {
+        ctx.save();
+        ctx.fillStyle = 'rgba(22, 15, 16, 0.45)';
+        ctx.beginPath(); ctx.ellipse(x, y + 9, 12, 3.5, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(224, 210, 196, 0.3)'; ctx.lineWidth = 1.7; ctx.lineCap = 'round';
+        for (let i = 0; i < 3; i++) {
+          const drift = Math.sin(state.time * 1.5 + (d.phase || 0) + i) * 3;
+          const sx = x - 6 + i * 6;
+          ctx.beginPath(); ctx.moveTo(sx, y + 7);
+          ctx.bezierCurveTo(sx + drift, y + 1, sx - drift, y - 4, sx + drift, y - 11 - i * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
       } else if (d.kind === 'bones') {
         ctx.strokeStyle = 'rgba(214, 208, 190, 0.55)';
         ctx.lineWidth = 3;
@@ -6707,22 +7157,25 @@
     ctx.arc(player.faceX * 5.5, -10 + player.faceY * 2, 2.6, 0, TAU);
     ctx.fill();
 
-    // the equipped tool, held out toward the aim
+    // Only draw a held tool when one is actually equipped.
     ctx.save();
     ctx.rotate(player.aim + Math.PI / 2);
-    if (state.tool === 'sword') {
-      ctx.strokeStyle = '#dfe7ef';
-      ctx.lineWidth = 3;
+    if (!equipment[state.tool]) {
+      // Empty hands.
+    } else if (state.tool === 'sword') {
+      const material = ITEMS[equipment.sword.item].material;
+      ctx.strokeStyle = ITEMS[equipment.sword.item].color;
+      ctx.lineWidth = material === 'stone' ? 5 : 3;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(0, -4);
-      ctx.lineTo(0, -17);
+      ctx.lineTo(0, material === 'bone' ? -13 : -17);
       ctx.stroke();
       ctx.strokeStyle = '#a5763f';
       ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(-3.4, -4);
-      ctx.lineTo(3.4, -4);
+      ctx.moveTo(material === 'stone' ? -1.5 : -3.4, -4);
+      ctx.lineTo(material === 'stone' ? 1.5 : 3.4, -4);
       ctx.stroke();
     } else {
       ctx.strokeStyle = '#8a6a44';
@@ -6732,7 +7185,7 @@
       ctx.moveTo(0, -6);
       ctx.lineTo(0, -15);
       ctx.stroke();
-      ctx.strokeStyle = '#c3cdd8';
+      ctx.strokeStyle = ITEMS[equipment.pickaxe.item].color;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(-5.5, -16);
@@ -6782,6 +7235,11 @@
     ctx.beginPath();
     ctx.arc(0, 0, reach * 0.86, -arc * 0.7, arc * 0.7);
     ctx.stroke();
+    if (isSword && state.swingDouble) {
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255, 237, 209, 0.8)';
+      ctx.beginPath(); ctx.arc(0, 0, reach * 0.7, -arc * 0.6, arc * 0.6); ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -6825,6 +7283,7 @@
       : level.id === 'stage11' ? 'rgba(10, 4, 18, 0.76)'
       : level.id === 'stage12' ? 'rgba(7, 10, 8, 0.78)'
       : level.id === 'stage13' ? 'rgba(8, 11, 6, 0.82)'
+      : level.id === 'stage14' ? 'rgba(15, 8, 8, 0.78)'
       : level.id === 'stage6' ? 'rgba(3, 12, 10, 0.7)'
       : level.id === 'special' ? 'rgba(3, 9, 13, 0.76)'
       : 'rgba(3, 5, 10, 0.88)';
@@ -6840,9 +7299,11 @@
     }
     for (const ghost of ghosts) if (!ghost.dead) punch(ghost.x + ox, ghost.y + oy, 85, 0.4);
     for (const lift of level.elevators) {
-      punch(lift.x + ox, lift.y - 8 + oy, 110, state.elevatorUnlocked || level.id === 'stage7' ? 0.55 : 0.3);
+      const ready = !!levels.stage7 && (level.id === 'stage7' || level.id === 'home');
+      punch(lift.x + ox, lift.y - 8 + oy, 110, state.elevatorUnlocked || ready ? 0.55 : 0.3);
     }
-    if (level.stairsDown) punch((level.stairsDown.tx + 0.5) * TS + ox, (level.stairsDown.ty + 0.5) * TS + oy, 130, 0.6);
+    if (level.stairsDown && !isCoveredExit(level, level.stairsDown.tx, level.stairsDown.ty))
+      punch((level.stairsDown.tx + 0.5) * TS + ox, (level.stairsDown.ty + 0.5) * TS + oy, 130, 0.6);
 
     ctx.drawImage(lightCanvas, 0, 0);
   }
@@ -7104,7 +7565,7 @@
     if (!pointer.inside || state.mode !== 'playing') return;
     const x = pointer.x;
     const y = pointer.y;
-    const ok = state.tool === 'pickaxe' ? !!pickaxeTarget() : false;
+    const ok = state.tool === 'pickaxe' && equipment.pickaxe ? !!pickaxeTarget() : false;
     ctx.save();
     ctx.strokeStyle = ok ? 'rgba(255, 205, 110, 0.9)' : 'rgba(255, 255, 255, 0.55)';
     ctx.lineWidth = 1.4;
@@ -7136,6 +7597,7 @@
   function startGame() {
     cancelSaveConfirmation(false);
     clearTouchMove();
+    resumedStage13Exit = false;
     saveLoadRevision++;
     browserSaveForRun = null;
     Sound.init();
@@ -7154,14 +7616,15 @@
     levels.stage11 = null;
     levels.stage12 = null;
     levels.stage13 = null;
+    levels.stage14 = null;
     levels.special = null;
 
     for (let i = 0; i < inventory.length; i++) inventory[i] = null;
     syncBag();
 
-    state.tools.pickaxe = 1;
-    state.tools.sword = 1;
-    state.mercurySword = false;
+    equipment.pickaxe = equipment.sword = null;
+    state.bagPage = 0; state.mercuryDiscovered = false; selectedInventory = null; discardArmed = false;
+    el.inventoryMenu.classList.add('is-hidden');
     state.elevatorUnlocked = false;
     state.wardenDefeated = false;
     state.voidPowerTime = state.voidPowerCooldown = 0;
@@ -7170,13 +7633,15 @@
     melter.coal = 0;
     melter.copper = 0;
     melter.iron = 0;
+    melter.silver = melter.titanium = 0;
     melter.bauxite = 0;
     melter.selectedOre = 'copper';
     for (const kind of Object.keys(traderUnlocked)) traderUnlocked[kind] = kind === 'copper';
     for (const item of Object.keys(storage)) storage[item] = 0;
+    storage.stone = 6;
     state.openStation = null;
     if (el.station) el.station.classList.add('is-hidden');
-    refreshTierBadges();
+    syncBag();
     refreshStation();
 
     slimes.length = 0;
@@ -7210,6 +7675,7 @@
     state.infectedSkeletonsSlain = 0;
     state.skeletonsSlain = 0;
     state.time = 0;
+    state.swingDouble = false;
     state.transitionLock = 0.3;
 
     level = levels.home;
@@ -7222,7 +7688,7 @@
     syncVitals();
 
     state.mode = 'playing';
-    clearToast();
+    showToast('Take 6 Stone from Storage, craft at the Forge, then equip in Inventory.', 8);
     stage.classList.add('is-playing');
     el.menu.classList.add('is-hidden');
     el.pause.classList.add('is-hidden');
@@ -7333,8 +7799,8 @@
   // One deliberate browser save, plus portable JSON files. A new run never
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
-  const SAVE_VERSION = 9;
-  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, SAVE_VERSION];
+  const SAVE_VERSION = 14;
+  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
   const LEGACY_NEW_ITEMS = new Set(['cobalt', 'quartz', 'iridium', 'titanium', 'mercury', 'axolotl']);
@@ -7352,14 +7818,15 @@
     home: buildHome, stage1: buildStage1, stage2: buildStage2,
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
-    stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13, special: buildSpecialCave,
+    stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
+    stage14: buildStage14, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
     stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-    stage12: 'Ancient Temple', stage13: 'Ancient Mine', special: 'Special Cave',
+    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', special: 'your current location',
   };
   const WARDEN_SAVE_FIELDS = ['x', 'y', 'hp', 'flash', 'phase', 'action', 'timer', 'attackIndex',
     'angle', 'originX', 'originY', 'travel', 'hit', 'spikeCooldown', 'swordX', 'swordY', 'swordReturning',
@@ -7428,7 +7895,7 @@
     if (kind === 'infectedSkeleton') { saved.graveIndex = enemy.graveIndex; saved.hidden = enemy.hidden; saved.normal = enemy.kind === 'skeleton'; }
     if (kind === 'mole') { saved.lastTile = enemy.lastTile; saved.inWall = enemy.inWall; }
     if (kind === 'prospector') {
-      saved.skeleton = enemy.skeleton;
+      saved.skeleton = enemy.skeleton; saved.provoked = enemy.provoked;
       saved.haul = { gold: enemy.haul.gold, silver: enemy.haul.silver };
       const target = enemy.oreTarget;
       saved.oreTarget = target ? {
@@ -7477,9 +7944,9 @@
       state: {
         hp: state.hp, healDelay: state.healDelay, healProgress: state.healProgress,
         poisonTime: state.poisonTime, poisonDistance: state.poisonDistance,
-        time: state.time, tool: state.tool,
-        tools: { pickaxe: state.tools.pickaxe, sword: state.tools.sword },
-        mercurySword: state.mercurySword, elevatorUnlocked: state.elevatorUnlocked,
+        time: state.time, tool: state.tool, bagPage: state.bagPage,
+        mercuryDiscovered: state.mercuryDiscovered,
+        elevatorUnlocked: state.elevatorUnlocked,
         wardenDefeated: state.wardenDefeated, voidPowerTime: state.voidPowerTime,
         voidPowerCooldown: state.voidPowerCooldown,
         invuln: state.invuln, cooldown: state.cooldown, transitionLock: state.transitionLock,
@@ -7488,10 +7955,12 @@
       },
       player: { x: player.x, y: player.y, faceX: player.faceX, faceY: player.faceY,
         aim: player.aim, walk: player.walk },
-      inventory: inventory.map((cell) => cell ? { item: cell.item, count: cell.count } : null),
-      storage: Object.fromEntries(Object.keys(ITEMS).map((item) => [item, storage[item]])),
+      inventory: inventory.map((cell) => cell ? { ...cell } : null),
+      equipment: { pickaxe: equipment.pickaxe ? { ...equipment.pickaxe } : null,
+        sword: equipment.sword ? { ...equipment.sword } : null },
+      storage: Object.fromEntries(RESOURCE_ITEMS.map((item) => [item, storage[item]])),
       melter: { coal: melter.coal, copper: melter.copper, iron: melter.iron,
-        bauxite: melter.bauxite, selectedOre: melter.selectedOre },
+        silver: melter.silver, titanium: melter.titanium, bauxite: melter.bauxite, selectedOre: melter.selectedOre },
       traderUnlocked: { copper: traderUnlocked.copper, silver: traderUnlocked.silver,
         gold: traderUnlocked.gold, aluminum: traderUnlocked.aluminum },
       areas,
@@ -7607,7 +8076,7 @@
       enemy = makeGolem(x, y, mercury, armour, shrine, ancient);
     } else {
       const skeleton = version >= 8 ? saveBoolean(raw.skeleton) : false;
-      if (skeleton && lv.id !== 'stage13') saveError();
+      if ((skeleton && !['stage13', 'stage14'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
       enemy = makeProspector(x, y, skeleton);
     }
     for (const field of ENEMY_FIELDS[kind]) enemy[field] = saveNumber(raw[field]);
@@ -7639,6 +8108,7 @@
       enemy.inWall = saveBoolean(raw.inWall);
     }
     if (kind === 'prospector') {
+      enemy.provoked = version >= 11 ? saveBoolean(raw.provoked) : enemy.hp < enemy.maxHp;
       saveObject(raw.haul);
       enemy.haul = { gold: saveInteger(raw.haul.gold, 0, MAX_SAVED_COUNT),
         silver: saveInteger(raw.haul.silver, 0, MAX_SAVED_COUNT) };
@@ -7661,9 +8131,10 @@
     return enemy;
   }
 
-  function restorePickup(raw, lv) {
+  function restorePickup(raw, lv, version) {
     saveObject(raw);
-    if (typeof raw.item !== 'string' || !Object.hasOwn(ITEMS, raw.item)) saveError();
+    if (typeof raw.item !== 'string' || !Object.hasOwn(ITEMS, raw.item) || ITEMS[raw.item].isTool ||
+        (version < 14 && ['obsidian', 'bone'].includes(raw.item))) saveError();
     if (!['ground', 'flying'].includes(raw.phase) || !['other', 'mining', 'melter', 'prospector', 'golem'].includes(raw.source)) saveError();
     const p = {
       item: raw.item, count: saveInteger(raw.count, 1, MAX_SAVED_COUNT),
@@ -7677,9 +8148,12 @@
     return p;
   }
 
-  function restoreArea(raw, id, version) {
+  function restoreArea(raw, id, version, exitLayouts) {
     saveObject(raw);
     const lv = AREA_BUILDERS[id]();
+    // Keep the freshly generated formation only as a migration template; the
+    // saved terrain below remains authoritative until a safe upgrade is proven.
+    if (version < 12 && lv.stairsDown) exitLayouts[id] = lv.originalTiles.slice();
     const size = lv.w * lv.h;
     // Version 2's chamber layout remains playable until the player leaves.
     // The fresh open-cavern baseline will be applied on the next re-entry.
@@ -7691,7 +8165,7 @@
       if (!Array.isArray(values) || values.length !== (legacyHome ? oldW * oldH : size)) saveError();
       for (const t of values) {
         if (!Number.isInteger(t) || !Object.hasOwn(TILES, t) || t === STALAGMITE ||
-            (version < 9 && t === BASALT)) saveError();
+            (version < 9 && t === BASALT) || (version < 14 && (t === OBSIDIAN || t === BONE))) saveError();
       }
       if (!legacyHome) return Uint8Array.from(values);
       // Expand an authentic old Home without scaling coordinates. Its old
@@ -7779,7 +8253,21 @@
         if (map[idx(lv, 0, y)] !== WALL || map[idx(lv, lv.w - 1, y)] !== WALL) saveError();
       }
       if (lv.stairsUp && map[idx(lv, lv.stairsUp.tx, lv.stairsUp.ty)] !== STAIRS_UP) saveError();
-      if (lv.stairsDown && map[idx(lv, lv.stairsDown.tx, lv.stairsDown.ty)] !== STAIRS_DOWN) saveError();
+      if (lv.stairsDown && !(id === 'stage13' && version < 14)) {
+        const exit = idx(lv, lv.stairsDown.tx, lv.stairsDown.ty);
+        const tile = map[exit];
+        if (id === 'stage13') {
+          if (tile !== STAIRS_DOWN && !isMineableExitCover(tile)) saveError();
+        } else if ((version < 11 || (lv.isBase && version >= 13)) ? tile !== STAIRS_DOWN :
+            ![STAIRS_DOWN, exitCoverTile(lv)].includes(tile)) saveError();
+      }
+    }
+    if (lv.stairsDown && version >= 11 && !(id === 'stage13' && version < 14)) {
+      const exit = idx(lv, lv.stairsDown.tx, lv.stairsDown.ty);
+      // In a migrated Stage 13, live and reset ore can legitimately differ;
+      // the discovered stair itself must always agree in both snapshots.
+      if (id === 'stage13' ? (lv.tiles[exit] === STAIRS_DOWN) !== (lv.originalTiles[exit] === STAIRS_DOWN)
+          : lv.tiles[exit] !== lv.originalTiles[exit]) saveError();
     }
     function formations(values, map) {
       const result = new Set();
@@ -7801,12 +8289,12 @@
       lv.damage.set(entry[0], saveInteger(entry[1], 1, 1000));
     }
     if (isSolidInLevel(lv, Math.floor(lv.spawn.x / TS), Math.floor(lv.spawn.y / TS))) saveError();
-    lv.pickups = saveArray(raw.pickups, 10000).map((p) => restorePickup(p, lv));
+    lv.pickups = saveArray(raw.pickups, 10000).map((p) => restorePickup(p, lv, version));
     lv.prospectors = saveArray(raw.prospectors, 1024).map((p) => restoreEnemy(p, 'prospector', lv, version));
     lv.dynamites = saveArray(raw.dynamites, 1024).map((d) => {
       saveObject(d);
       const skeleton = version >= 8 ? saveBoolean(d.skeleton) : false;
-      if (skeleton && lv.id !== 'stage13') saveError();
+      if ((skeleton && !['stage13', 'stage14'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
       return { fromX: savePosition(d.fromX, lv.w * TS), fromY: savePosition(d.fromY, lv.h * TS),
         x: savePosition(d.x, lv.w * TS), y: savePosition(d.y, lv.h * TS),
         targetX: savePosition(d.targetX, lv.w * TS), targetY: savePosition(d.targetY, lv.h * TS),
@@ -7815,7 +8303,7 @@
     lv.explosions = saveArray(raw.explosions, 1024).map((e) => {
       saveObject(e);
       const skeleton = version >= 8 ? saveBoolean(e.skeleton) : false;
-      if (skeleton && lv.id !== 'stage13') saveError();
+      if ((skeleton && !['stage13', 'stage14'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
       return { x: savePosition(e.x, lv.w * TS), y: savePosition(e.y, lv.h * TS),
         age: saveNumber(e.age, 0), duration: saveNumber(e.duration, 0.001, 1000), skeleton };
     });
@@ -7846,12 +8334,12 @@
       } else if (raw.shrine !== null) saveError();
     }
     if (redesignedStage6) {
+      // Old saves started with visible stairs even though fresh areas now have a cover.
+      if (lv.stairsDown) redesignedStage6[idx(lv, lv.stairsDown.tx, lv.stairsDown.ty)] = STAIRS_DOWN;
       lv.originalTiles = redesignedStage6;
       lv.originalStalagmites = new Set();
     }
     placeElevators(lv);
-    const expectedElevators = id === 'special' ? 0 : Number(!!lv.stairsUp) + Number(!!lv.stairsDown);
-    if (lv.elevators.length !== expectedElevators) saveError('An elevator entrance is blocked in this save.');
     return lv;
   }
 
@@ -7888,6 +8376,68 @@
     return boss;
   }
 
+  // Upgrade an older formation transactionally. Existing mined terrain,
+  // cracked rocks, creatures, loot, formations and NPC routes all take
+  // precedence. Both the current map and its reset map must stay safe.
+  function tryUpgradeExitOutcrop(area, template, cells, active) {
+    // Do not change collision geometry halfway through a saved encounter or a
+    // projectile's flight, even if the actors are currently far from the exit.
+    if (active && (active.warden || area.dynamites.length || area.explosions.length || area.boneProjectiles.length)) return false;
+    const changes = [];
+    for (const { tx, ty } of cells) {
+      const at = idx(area, tx, ty), generated = template[at];
+      if (!TILES[generated].solid) continue;
+      const live = area.tiles[at], original = area.originalTiles[at];
+      if (TILES[live].solid && TILES[original].solid) continue; // leave existing ore and damage alone
+      if (live !== FLOOR || original !== FLOOR || area.stalagmites.has(tileKey(tx, ty)) ||
+          area.originalStalagmites.has(tileKey(tx, ty))) return false;
+      changes.push({ tx, ty, at, generated });
+    }
+    if (!changes.length) return false;
+
+    const touches = (entity, radius, cell) => entity && Number.isFinite(entity.x) && Number.isFinite(entity.y) &&
+      entity.x + radius > cell.tx * TS && entity.x - radius < (cell.tx + 1) * TS &&
+      entity.y + radius > cell.ty * TS && entity.y - radius < (cell.ty + 1) * TS;
+    const targetUses = (target, cell) => target && (
+      (target.tx === cell.tx && target.ty === cell.ty) ||
+      (target.goalTx === cell.tx && target.goalTy === cell.ty) ||
+      target.route.some((point) => point.tx === cell.tx && point.ty === cell.ty));
+    for (const cell of changes) {
+      if (area.prospectors.some((p) => touches(p, p.r, cell) || targetUses(p.oreTarget, cell)) ||
+          area.pickups.some((p) => !p.alreadyCollected && (touches(p, 4, cell) ||
+            touches({ x: p.originX, y: p.originY }, 4, cell))) ||
+          area.decor.some((d) => touches(d, 4, cell)) ||
+          area.graves.some((g) => g.tx === cell.tx && g.ty === cell.ty) ||
+          area.elevators.some((lift) => touches(lift, 6, cell)) ||
+          (area.stations || []).some((station) => touches(station, 6, cell)) ||
+          touches(area.pedestal, 8, cell) || touches(area.golemShrine, 8, cell) ||
+          (active && (touches(active.player, BALANCE.playerRadius, cell) ||
+            touches(active.warden, active.warden ? active.warden.r : 0, cell) ||
+            Object.values(active.enemies).some((list) => list.some((enemy) => touches(enemy, enemy.r, cell)))))) return false;
+    }
+
+    const originalView = { ...area, tiles: area.originalTiles, stalagmites: area.originalStalagmites };
+    const beforeLive = reachableOnEntry(area), beforeReset = reachableOnEntry(originalView);
+    const wideLive = area.id === 'stage4' && largeSlimeRoutesOpen(area);
+    const wideReset = area.id === 'stage4' && largeSlimeRoutesOpen(originalView);
+    for (const { at, generated } of changes) area.tiles[at] = area.originalTiles[at] = generated;
+    const afterLive = reachableOnEntry(area), afterReset = reachableOnEntry(originalView);
+    const keepsRoutes = (before, after, map, formations) => {
+      for (let at = 0; at < before.length; at++) {
+        if (before[at] && !after[at] && !TILES[map[at]].solid &&
+            !formations.has(tileKey(at % area.w, Math.floor(at / area.w)))) return false;
+      }
+      return true;
+    };
+    if (!keepsRoutes(beforeLive, afterLive, area.tiles, area.stalagmites) ||
+        !keepsRoutes(beforeReset, afterReset, area.originalTiles, area.originalStalagmites) ||
+        (wideLive && !largeSlimeRoutesOpen(area)) || (wideReset && !largeSlimeRoutesOpen(originalView))) {
+      for (const { at } of changes) area.tiles[at] = area.originalTiles[at] = FLOOR;
+      return false;
+    }
+    return true;
+  }
+
   function prepareSaveText(text) {
     if (typeof text !== 'string' || text.length > MAX_SAVE_SIZE) saveError('The save file is too large or unreadable.');
     let data;
@@ -7898,7 +8448,11 @@
     if (typeof data.savedAt !== 'string' || data.savedAt.length > 40 || !Number.isFinite(Date.parse(data.savedAt))) saveError();
     if (typeof data.currentLevel !== 'string' || !Object.hasOwn(AREA_BUILDERS, data.currentLevel)) saveError();
 
-    const savedState = saveObject(data.state), tools = saveObject(savedState.tools), stats = saveObject(savedState.stats);
+    const savedState = saveObject(data.state), stats = saveObject(savedState.stats);
+    const oldTools = data.version < 10 ? saveObject(savedState.tools) : null;
+    const oldPick = oldTools ? saveInteger(oldTools.pickaxe, 1, data.version === 1 ? 3 : MAX_TIER) : null;
+    const oldSword = oldTools ? saveInteger(oldTools.sword, 1, data.version === 1 ? 3 : MAX_TIER) : null;
+    const oldMercury = data.version < 10 && data.version >= 2 ? saveBoolean(savedState.mercurySword) : false;
     if (!['pickaxe', 'sword'].includes(savedState.tool)) saveError();
     const nextState = {
       hp: saveNumber(savedState.hp, 0.000001, BALANCE.playerMaxHp),
@@ -7909,9 +8463,7 @@
       poisonTime: data.version >= 8 ? saveNumber(savedState.poisonTime, 0, BALANCE.playerPoisonDuration) : 0,
       poisonDistance: data.version >= 8 ? saveNumber(savedState.poisonDistance, 0, TS) : 0,
       time: saveNumber(savedState.time, 0), tool: savedState.tool,
-      tools: { pickaxe: saveInteger(tools.pickaxe, 1, data.version === 1 ? 3 : MAX_TIER),
-        sword: saveInteger(tools.sword, 1, data.version === 1 ? 3 : MAX_TIER) },
-      mercurySword: data.version >= 2 ? saveBoolean(savedState.mercurySword) : false,
+      bagPage: data.version >= 10 ? saveInteger(savedState.bagPage, 0, 1) : 0,
       elevatorUnlocked: data.version >= 3 ? saveBoolean(savedState.elevatorUnlocked) : false,
       wardenDefeated: data.version >= 6 ? saveBoolean(savedState.wardenDefeated) : false,
       voidPowerTime: data.version >= 6 ? saveNumber(savedState.voidPowerTime, 0, BALANCE.voidPowerDuration) : 0,
@@ -7934,34 +8486,66 @@
     const nextPlayer = { x: saveNumber(rawPlayer.x, 0), y: saveNumber(rawPlayer.y, 0),
       faceX: saveNumber(rawPlayer.faceX, -1, 1), faceY: saveNumber(rawPlayer.faceY, -1, 1),
       aim: saveNumber(rawPlayer.aim), walk: saveNumber(rawPlayer.walk) };
-    if (!Array.isArray(data.inventory) || data.inventory.length !== inventory.length) saveError();
-    const nextInventory = data.inventory.map((cell) => {
+    function restoreCell(cell, expectedKind = null) {
       if (cell === null) return null;
       saveObject(cell);
-      if (typeof cell.item !== 'string' || !Object.hasOwn(ITEMS, cell.item)) saveError();
+      if (typeof cell.item !== 'string' || !Object.hasOwn(ITEMS, cell.item) ||
+          (data.version < 14 && ['obsidian', 'bone', 'obsidianPickaxe', 'boneDagger'].includes(cell.item))) saveError();
+      const def = ITEMS[cell.item];
+      if (def.isTool) {
+        if (data.version < 10 || (expectedKind && def.kind !== expectedKind) || saveInteger(cell.count, 1, 1) !== 1) saveError();
+        const mercury = saveBoolean(cell.mercury);
+        if (mercury && def.kind !== 'sword') saveError();
+        const tool = { item: cell.item, count: 1, durability: 0, mercury };
+        tool.durability = saveInteger(cell.durability, 1, maxToolUses(tool));
+        return tool;
+      }
+      if (expectedKind) saveError();
       return { item: cell.item, count: saveInteger(cell.count, 1, STACK_MAX) };
-    });
+    }
+    if (!Array.isArray(data.inventory) || data.inventory.length !== (data.version < 10 ? 10 : 20)) saveError();
+    const nextInventory = data.inventory.map((cell) => restoreCell(cell));
+    while (nextInventory.length < 20) nextInventory.push(null);
+    let nextEquipment;
+    if (data.version < 10) {
+      const oldMaterial = [null, 'stone', 'copper', 'iron', 'titanium'];
+      nextEquipment = { pickaxe: makeTool(oldMaterial[oldPick], 'pickaxe'),
+        sword: makeTool(oldMaterial[oldSword], 'sword', oldMercury) };
+    } else {
+      const rawEquipment = saveObject(data.equipment);
+      nextEquipment = { pickaxe: restoreCell(rawEquipment.pickaxe, 'pickaxe'), sword: restoreCell(rawEquipment.sword, 'sword') };
+    }
     const rawStorage = saveObject(data.storage);
-    const nextStorage = Object.fromEntries(Object.keys(ITEMS).map((item) =>
+    const nextStorage = Object.fromEntries(RESOURCE_ITEMS.map((item) =>
       [item, ((data.version === 1 && LEGACY_NEW_ITEMS.has(item)) || (data.version < 4 && STAGE8_ITEMS.has(item)) ||
         (data.version < 5 && STAGE9_ITEMS.has(item)) || (data.version < 6 && STAGE10_ITEMS.has(item)) ||
-        (data.version < 7 && CAVERN_TEMPLE_ITEMS.has(item)) || (data.version < 9 && item === 'basalt')) && !Object.hasOwn(rawStorage, item)
+        (data.version < 7 && CAVERN_TEMPLE_ITEMS.has(item)) || (data.version < 9 && item === 'basalt') ||
+        (data.version < 10 && ['liquidSilver', 'liquidTitanium'].includes(item)) ||
+        (data.version < 14 && ['obsidian', 'bone'].includes(item))) && !Object.hasOwn(rawStorage, item)
         ? 0 : saveInteger(rawStorage[item], 0, MAX_SAVED_COUNT)]));
+    const hasMercury = nextStorage.mercury > 0 || nextInventory.some((cell) =>
+      cell && (cell.item === 'mercury' || (ITEMS[cell.item].isTool && cell.mercury))) ||
+      !!(nextEquipment.sword && nextEquipment.sword.mercury);
+    nextState.mercuryDiscovered = data.version >= 11 ? saveBoolean(savedState.mercuryDiscovered) : hasMercury;
+    if (hasMercury && !nextState.mercuryDiscovered) saveError();
     const rawMelter = saveObject(data.melter);
     if (typeof rawMelter.selectedOre !== 'string' || !Object.hasOwn(INGOT_FOR_ORE, rawMelter.selectedOre)) saveError();
     const nextMelter = { coal: saveInteger(rawMelter.coal, 0, MAX_SAVED_COUNT),
       copper: saveInteger(rawMelter.copper, 0, MAX_SAVED_COUNT),
       iron: saveInteger(rawMelter.iron, 0, MAX_SAVED_COUNT),
+      silver: data.version < 10 ? 0 : saveInteger(rawMelter.silver, 0, MAX_SAVED_COUNT),
+      titanium: data.version < 10 ? 0 : saveInteger(rawMelter.titanium, 0, MAX_SAVED_COUNT),
       bauxite: saveInteger(rawMelter.bauxite, 0, MAX_SAVED_COUNT), selectedOre: rawMelter.selectedOre };
     for (const ore of Object.keys(INGOT_FOR_ORE)) if (ore !== nextMelter.selectedOre && nextMelter[ore] > 0) saveError();
     const rawUnlocks = saveObject(data.traderUnlocked);
     const nextUnlocks = Object.fromEntries(Object.keys(COINS).map((kind) => [kind, saveBoolean(rawUnlocks[kind])]));
     if (!nextUnlocks.copper) saveError();
 
-    const savedAreas = saveObject(data.areas), nextLevels = {};
-    if (data.version < 8 && Object.hasOwn(savedAreas, 'stage13')) saveError();
+    const savedAreas = saveObject(data.areas), nextLevels = {}, exitLayouts = {};
+    if ((data.version < 8 && Object.hasOwn(savedAreas, 'stage13')) ||
+        (data.version < 14 && Object.hasOwn(savedAreas, 'stage14'))) saveError();
     for (const id of Object.keys(AREA_BUILDERS)) {
-      nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version) : null;
+      nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
     if (!nextLevels.home || !nextLevels[data.currentLevel] || (nextState.elevatorUnlocked && !nextLevels.stage7) ||
         (nextState.wardenDefeated && !nextLevels.stage10)) saveError();
@@ -7972,7 +8556,8 @@
         collidesInLevel(lv, nextPlayer.x, nextPlayer.y, BALANCE.playerRadius)) saveError('The saved player position is invalid.');
     const rawEnemies = saveObject(data.enemies);
     const nextEnemies = {};
-    const legacyArmour = legacySwordDamageFor(nextState.tools.sword, nextState.mercurySword);
+    const legacyArmour = data.version < 10 ? legacySwordDamageFor(oldSword, oldMercury) :
+      (nextEquipment.sword ? TOOL_MATERIALS[ITEMS[nextEquipment.sword.item].material].damage : BALANCE.swordDamage);
     for (const [list, kind] of [['slimes', 'slime'], ['moles', 'mole'], ['spiders', 'spider'],
       ['golems', 'golem'], ['ghosts', 'ghost'], ['graveDiggers', 'graveDigger'],
       ['infectedSkeletons', 'infectedSkeleton']]) {
@@ -7984,8 +8569,74 @@
         nextEnemies.infectedSkeletons.length > BALANCE.maxInfectedSkeletons) saveError();
     const guardians = nextEnemies.golems.filter((g) => g.shrine);
     if (guardians.length > 1 || (guardians.length && (!lv.shrineActivated || lv.shrineCooldown > 0))) saveError();
+
+    if (data.version < 14 && nextLevels.stage13) {
+      // The former terminal floor had ordinary terrain here, not a stair.
+      // Preserve a mineable live ore, its cracks, and the reset ore separately.
+      // If the tile was already mined, reveal the stair without burying anyone
+      // or moving any pickup. Only an indestructible wall needs a new cover.
+      const mine = nextLevels.stage13;
+      const exit = idx(mine, mine.stairsDown.tx, mine.stairsDown.ty);
+      if (!TILES[mine.tiles[exit]].solid) {
+        mine.tiles[exit] = mine.originalTiles[exit] = STAIRS_DOWN;
+      } else {
+        if (!isMineableExitCover(mine.tiles[exit])) mine.tiles[exit] = BASALT;
+        if (!isMineableExitCover(mine.originalTiles[exit])) mine.originalTiles[exit] = mine.tiles[exit];
+      }
+    }
+
+    if (data.version < 13) {
+      // Validate the old player and terrain first. Then remove the former Home
+      // outcrop from both snapshots, without touching inventory, loot or actors.
+      const home = nextLevels.home;
+      for (const map of [home.tiles, home.originalTiles]) {
+        for (let i = 0; i < map.length; i++) if (map[i] === STONE) map[i] = FLOOR;
+        map[idx(home, home.stairsDown.tx, home.stairsDown.ty)] = STAIRS_DOWN;
+      }
+      placeElevators(home);
+    }
+
+    // Previously visited destinations stay accessible. If a destination has not
+    // been reached, old uncovered stairs gain a cover unless something is
+    // currently occupying the tile; never bury a saved player, enemy, or loot.
+    if (data.version < 11) {
+      for (const area of Object.values(nextLevels)) {
+        if (!area || area.isBase || !area.stairsDown || nextLevels[area.downTarget] || area.id === 'stage13') continue;
+        const { tx, ty } = area.stairsDown;
+        const intersects = (entity, radius = 0) => entity && Number.isFinite(entity.x) && Number.isFinite(entity.y) &&
+          entity.x + radius > tx * TS && entity.x - radius < (tx + 1) * TS &&
+          entity.y + radius > ty * TS && entity.y - radius < (ty + 1) * TS;
+        const occupied = area.prospectors.some((p) => intersects(p, p.r) || (p.oreTarget &&
+          (p.oreTarget.goalTx === tx && p.oreTarget.goalTy === ty ||
+            p.oreTarget.route.some((point) => point.tx === tx && point.ty === ty)))) ||
+          area.pickups.some((pickup) => !pickup.alreadyCollected && (intersects(pickup) ||
+            (pickup.phase === 'flying' && intersects({ x: pickup.originX, y: pickup.originY }))));
+        const activeOccupied = area === lv && (intersects(nextPlayer, BALANCE.playerRadius) ||
+          intersects(nextWarden, nextWarden ? nextWarden.r : 0) ||
+          Object.values(nextEnemies).some((list) => list.some((enemy) => intersects(enemy, enemy.r))));
+        if (!occupied && !activeOccupied) {
+          const exit = idx(area, tx, ty);
+          area.tiles[exit] = area.originalTiles[exit] = exitCoverTile(area);
+        }
+      }
+    }
+    if (data.version < 12) {
+      for (const area of Object.values(nextLevels)) {
+        if (!area || !area.stairsDown || area.id === 'stage13') continue;
+        const template = exitLayouts[area.id];
+        const active = area === lv ? { player: nextPlayer, enemies: nextEnemies, warden: nextWarden } : null;
+        const exit = idx(area, area.stairsDown.tx, area.stairsDown.ty);
+        // Never re-cover or alter the surroundings of an already discovered exit.
+        if (area.originalTiles[exit] !== STAIRS_DOWN) {
+          tryUpgradeExitOutcrop(area, template, exitOutcropCells(area), active);
+        }
+        // The adjoining vein can be upgraded even while the seam is open; its
+        // own saved tile is never changed and still resets by its usual rules.
+        if (area.secretTile) tryUpgradeExitOutcrop(area, template, SPIRAL_SEAM_OUTCROP, active);
+      }
+    }
     return { currentLevel: data.currentLevel, state: nextState, player: nextPlayer,
-      inventory: nextInventory, storage: nextStorage, melter: nextMelter,
+      inventory: nextInventory, equipment: nextEquipment, storage: nextStorage, melter: nextMelter,
       traderUnlocked: nextUnlocks, levels: nextLevels, enemies: nextEnemies, warden: nextWarden };
   }
 
@@ -7998,8 +8649,9 @@
     level = levels[saved.currentLevel];
     warden = saved.warden;
     for (let i = 0; i < inventory.length; i++) inventory[i] = saved.inventory[i];
-    for (const item of Object.keys(ITEMS)) storage[item] = saved.storage[item];
-    for (const key of ['coal', 'copper', 'iron', 'bauxite', 'selectedOre']) melter[key] = saved.melter[key];
+    for (const item of RESOURCE_ITEMS) storage[item] = saved.storage[item];
+    equipment.pickaxe = saved.equipment.pickaxe; equipment.sword = saved.equipment.sword;
+    for (const key of ['coal', 'copper', 'iron', 'silver', 'titanium', 'bauxite', 'selectedOre']) melter[key] = saved.melter[key];
     for (const kind of Object.keys(COINS)) traderUnlocked[kind] = saved.traderUnlocked[kind];
     for (const [list, values] of [[slimes, saved.enemies.slimes], [moles, saved.enemies.moles],
       [spiders, saved.enemies.spiders], [golems, saved.enemies.golems],
@@ -8015,20 +8667,24 @@
     state.poisonTime = saved.state.poisonTime;
     state.poisonDistance = saved.state.poisonDistance;
     state.time = saved.state.time;
-    state.tools.pickaxe = saved.state.tools.pickaxe;
-    state.tools.sword = saved.state.tools.sword;
-    state.mercurySword = saved.state.mercurySword;
+    state.bagPage = saved.state.bagPage; state.mercuryDiscovered = saved.state.mercuryDiscovered;
+    selectedInventory = null; discardArmed = false;
     state.elevatorUnlocked = saved.state.elevatorUnlocked;
     state.wardenDefeated = saved.state.wardenDefeated;
     state.voidPowerTime = saved.state.voidPowerTime;
     state.voidPowerCooldown = saved.state.voidPowerCooldown;
     state.invuln = saved.state.invuln;
     state.cooldown = saved.state.cooldown;
+    state.swingDouble = saved.state.tool === 'sword' && !!saved.equipment.sword &&
+      ITEMS[saved.equipment.sword.item].material === 'bone';
     state.transitionLock = saved.state.transitionLock;
     state.swingDir = saved.state.swingDir;
     state.shack = 0;
     for (const name of SAVE_STATS) state[name] = saved.state.stats[name];
     for (const name of ['x', 'y', 'faceX', 'faceY', 'aim', 'walk']) player[name] = saved.player[name];
+    const loadedTile = playerTile();
+    resumedStage13Exit = level.id === 'stage13' && loadedTile.tx === level.stairsDown.tx &&
+      loadedTile.ty === level.stairsDown.ty && getTile(loadedTile.tx, loadedTile.ty) === STAIRS_DOWN;
     player.vx = player.vy = player.hurtFlash = 0;
     const worldWidth = level.w * TS, worldHeight = level.h * TS;
     camera.x = worldWidth > W ? clamp(player.x, W / 2, worldWidth - W / 2) : worldWidth / 2;
@@ -8040,6 +8696,7 @@
     el.menu.classList.add('is-hidden');
     el.over.classList.add('is-hidden');
     el.station.classList.add('is-hidden');
+    el.inventoryMenu.classList.add('is-hidden');
     el.pause.classList.remove('is-hidden');
     el.hud.classList.remove('is-hidden');
     el.dock.classList.remove('is-hidden');
@@ -8217,14 +8874,22 @@
   bind(el.slotInput, 'click', (e) => { (e.shiftKey ? emptySlot : loadSlot)(melter.selectedOre); });
   bind(el.oreCopper, 'click', () => selectMelterOre('copper'));
   bind(el.oreIron, 'click', () => selectMelterOre('iron'));
+  bind(el.oreSilver, 'click', () => selectMelterOre('silver'));
+  bind(el.oreTitanium, 'click', () => selectMelterOre('titanium'));
   bind(el.oreBauxite, 'click', () => selectMelterOre('bauxite'));
   for (const kind of Object.keys(COINS)) {
     bind(coinUi[kind].press, 'click', () => pressCoin(kind));
     bind(coinUi[kind].trade, 'click', () => tradeCoin(kind));
   }
   bind(el.meltBtn, 'click', melt);
-  bind(el.upgradePickaxe, 'click', () => upgradeTool('pickaxe'));
-  bind(el.upgradeSword, 'click', () => upgradeTool('sword'));
+  bind(el.bagPage, 'click', switchBagPage);
+  bind(el.inventoryOpen, 'click', openInventory);
+  bind(el.inventoryClose, 'click', closeInventory);
+  bind(el.inventoryEquip, 'click', () => equipInventoryTool(selectedInventory));
+  bind(el.inventoryDiscard, 'click', discardSelectedItem);
+  bind(el.inventoryCancelDiscard, 'click', () => { discardArmed = false; syncBag(); });
+  bind(el.equipPickaxe, 'click', () => useEquipmentSlot('pickaxe'));
+  bind(el.equipSword, 'click', () => useEquipmentSlot('sword'));
   bind(el.upgradeMercury, 'click', upgradeMercurySword);
   bind(el.tradeAxolotl, 'click', sellAxolotl);
   bind(el.elevatorActivate, 'click', activateElevator);
@@ -8278,7 +8943,9 @@
   function boot() {
     resize();
     buildBag();
+    buildInventory();
     buildStorage();
+    buildForge();
     buildToolbelt();
     buildElevatorUI();
     buildGemUI();
@@ -8322,7 +8989,7 @@
     ITEMS,
     FLOOR, WALL, STONE, COAL, COPPER, IRON, GOLD, SILVER, STALAGMITE, BAUXITE,
     WET, COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, DARKSTONE, BLACK_AMETHYST,
-    AMETHYST, MOSSY_STONE, DIAMOND, BASALT, STAIRS_DOWN, STAIRS_UP,
+    AMETHYST, MOSSY_STONE, DIAMOND, BASALT, OBSIDIAN, BONE, STAIRS_DOWN, STAIRS_UP,
     get level() { return level; },
     levels,
     getTile,
@@ -8348,8 +9015,10 @@
     sellAxolotl,
     polishGem,
     sellPolishedGem,
-    upgradeTool,
+    craftTool,
     upgradeMercurySword,
+    equipment, TOOL_MATERIALS, makeTool, maxToolUses,
+    openInventory, closeInventory, switchBagPage, moveInventoryItem, selectInventorySlot, equipInventoryTool, unequipTool, discardSelectedItem,
     selectMelterOre,
     loadSlot,
     emptySlot,
@@ -8384,6 +9053,7 @@
     buildStage11,
     buildStage12,
     buildStage13,
+    buildStage14,
     buildSpecialCave,
     makeSlime,
     makeMole,
