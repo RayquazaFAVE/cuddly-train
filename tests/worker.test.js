@@ -1,0 +1,210 @@
+// Tests for the Cloudflare Worker account server (server/worker.mjs).
+// Node's built-in SQLite backs a stand-in for D1, so the real schema and the
+// real SQL run here — only Cloudflare's hosting is mocked out.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createD1 } = require('./support/d1');
+const workerPromise = import('../server/worker.mjs');
+
+async function createApp(options = {}) {
+  const { route } = await workerPromise;
+  const d1 = createD1();
+  const env = { DB: d1, ALLOWED_ORIGINS: options.allowedOrigins || '' };
+  let ipCounter = 0;
+  const call = async (method, path, body, token, extra = {}) => {
+    const headers = {
+      'content-type': 'application/json',
+      'cf-connecting-ip': extra.ip || '203.0.113.7',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(extra.origin ? { origin: extra.origin } : {}),
+    };
+    const request = new Request(`https://accounts.test${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const response = await route(request, env);
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch (err) { data = text; }
+    }
+    return { status: response.status, data, headers: response.headers };
+  };
+  const freshIp = () => `198.51.100.${++ipCounter % 250}`;
+  return { call, env, d1, freshIp };
+}
+
+const signup = (app, username, password, ip) =>
+  app.call('POST', '/signup', { username, password }, null, { ip: ip || app.freshIp() });
+
+test('the worker answers its health check and CORS preflight without touching accounts', async () => {
+  const app = await createApp();
+  const health = await app.call('GET', '/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.data.ok, true);
+
+  const preflight = await app.call('OPTIONS', '/signup', undefined, null, { origin: 'https://game.test' });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+  assert.match(preflight.headers.get('access-control-allow-methods'), /PATCH/);
+});
+
+test('signup creates a real account, hashes the password, and rejects duplicates', async () => {
+  const app = await createApp();
+  const created = await signup(app, 'MinerMeg', 'goldpickle9');
+  assert.equal(created.status, 201);
+  assert.equal(created.data.user.username, 'MinerMeg');
+  assert.ok(created.data.token.length >= 40);
+
+  const row = app.d1.db.prepare('SELECT * FROM accounts').get();
+  assert.ok(!JSON.stringify(row).includes('goldpickle9'), 'password must not be stored as text');
+  assert.match(row.salt, /^[0-9a-f]{32}$/);
+  assert.match(row.hash, /^[0-9a-f]{64}$/);
+  assert.equal(row.iterations, 100000);
+
+  // Only the hash of the session token is stored, never the token itself.
+  const session = app.d1.db.prepare('SELECT * FROM sessions').get();
+  assert.notEqual(session.token_hash, created.data.token);
+
+  const duplicate = await signup(app, 'minermeg', 'anotherpass');
+  assert.equal(duplicate.status, 409);
+  assert.match(duplicate.data.error, /already taken/i);
+});
+
+test('signup validates usernames and passwords', async () => {
+  const app = await createApp();
+  const cases = [
+    ['ab', 'goldpickle9', /username/i],
+    ['Miner Meg', 'goldpickle9', /username/i],
+    ['MinerMeg', 'short', /password/i],
+    ['MinerMeg', 'x'.repeat(129), /password/i],
+  ];
+  for (const [username, password, expected] of cases) {
+    const result = await signup(app, username, password);
+    assert.equal(result.status, 400, `${username} / ${password.length} chars`);
+    assert.match(result.data.error, expected);
+  }
+});
+
+test('login issues a session, and every failure looks the same', async () => {
+  const app = await createApp();
+  await signup(app, 'MinerMeg', 'goldpickle9');
+
+  const ok = await app.call('POST', '/login', { username: 'minermeg', password: 'goldpickle9' }, null, { ip: app.freshIp() });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.username, 'MinerMeg');
+
+  const wrong = await app.call('POST', '/login', { username: 'MinerMeg', password: 'nope-nope' }, null, { ip: app.freshIp() });
+  const missing = await app.call('POST', '/login', { username: 'NobodyHere', password: 'nope-nope' }, null, { ip: app.freshIp() });
+  assert.equal(wrong.status, 401);
+  assert.equal(missing.status, 401);
+  assert.equal(wrong.data.error, missing.data.error);
+});
+
+test('sessions carry the profile: read it, rename it, and sign out', async () => {
+  const app = await createApp();
+  const { token } = (await signup(app, 'MinerMeg', 'goldpickle9')).data;
+
+  const who = await app.call('GET', '/me', undefined, token);
+  assert.equal(who.status, 200);
+  assert.equal(who.data.user.username, 'MinerMeg');
+
+  const renamed = await app.call('PATCH', '/me', { username: 'Meg_02' }, token);
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.user.username, 'Meg_02');
+
+  const again = await app.call('GET', '/me', undefined, token);
+  assert.equal(again.data.user.username, 'Meg_02');
+
+  assert.equal((await app.call('POST', '/logout', undefined, token)).status, 204);
+  const after = await app.call('GET', '/me', undefined, token);
+  assert.equal(after.status, 401);
+});
+
+test('renaming cannot steal another account name', async () => {
+  const app = await createApp();
+  const meg = (await signup(app, 'MinerMeg', 'goldpickle9')).data;
+  const sam = (await signup(app, 'Sam', 'pickaxes44')).data;
+
+  const stolen = await app.call('PATCH', '/me', { username: 'minermeg' }, sam.token);
+  assert.equal(stolen.status, 409);
+  assert.match(stolen.data.error, /taken/i);
+
+  const kept = await app.call('GET', '/me', undefined, sam.token);
+  assert.equal(kept.data.user.username, 'Sam');
+  assert.equal((await app.call('GET', '/me', undefined, meg.token)).data.user.username, 'MinerMeg');
+});
+
+test('eight bad passwords lock the account for a few minutes', async () => {
+  const app = await createApp();
+  await signup(app, 'MinerMeg', 'goldpickle9');
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const result = await app.call('POST', '/login', { username: 'MinerMeg', password: 'wrong-password' }, null, { ip: app.freshIp() });
+    assert.equal(result.status, 401);
+  }
+  const locked = await app.call('POST', '/login', { username: 'MinerMeg', password: 'goldpickle9' }, null, { ip: app.freshIp() });
+  assert.equal(locked.status, 429);
+  assert.match(locked.data.error, /too many failed attempts/i);
+});
+
+test('deleting an account needs the password and removes every session', async () => {
+  const app = await createApp();
+  const { token } = (await signup(app, 'MinerMeg', 'goldpickle9')).data;
+  const second = (await app.call('POST', '/login', { username: 'MinerMeg', password: 'goldpickle9' }, null, { ip: app.freshIp() })).data.token;
+
+  const refused = await app.call('DELETE', '/me', { password: 'nope-nope' }, token);
+  assert.equal(refused.status, 403);
+
+  const removed = await app.call('DELETE', '/me', { password: 'goldpickle9' }, token);
+  assert.equal(removed.status, 204);
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM accounts').get().n, 0);
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
+  assert.equal((await app.call('GET', '/me', undefined, second)).status, 401);
+  assert.equal((await app.call('POST', '/login', { username: 'MinerMeg', password: 'goldpickle9' }, null, { ip: app.freshIp() })).status, 401);
+});
+
+test('expired sessions stop working and are cleaned up', async () => {
+  const app = await createApp();
+  const { token } = (await signup(app, 'MinerMeg', 'goldpickle9')).data;
+  app.d1.db.prepare('UPDATE sessions SET expires_at = ?').run('2020-01-01T00:00:00.000Z');
+  const result = await app.call('GET', '/me', undefined, token);
+  assert.equal(result.status, 401);
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
+});
+
+test('a single network address is throttled', async () => {
+  const app = await createApp();
+  const ip = '192.0.2.44';
+  let last = null;
+  // Short usernames fail validation before the limiter, so send full logins.
+  for (let attempt = 0; attempt < 41; attempt++) {
+    last = await app.call('POST', '/login', { username: `player${attempt}`, password: 'whatever1' }, null, { ip });
+  }
+  assert.equal(last.status, 429);
+  assert.match(last.data.error, /too many attempts/i);
+});
+
+test('an origin allowlist is enforced when configured', async () => {
+  const app = await createApp({ allowedOrigins: 'https://game.test' });
+  const good = await app.call('GET', '/health', undefined, null, { origin: 'https://game.test' });
+  const bad = await app.call('GET', '/health', undefined, null, { origin: 'https://evil.test' });
+  assert.equal(good.headers.get('access-control-allow-origin'), 'https://game.test');
+  assert.equal(bad.headers.get('access-control-allow-origin'), 'https://game.test');
+});
+
+test('malformed requests are rejected without a crash', async () => {
+  const app = await createApp();
+  const request = new Request('https://accounts.test/signup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '192.0.2.9' },
+    body: 'not json',
+  });
+  const { route } = await workerPromise;
+  const response = await route(request, app.env);
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /JSON/i);
+
+  const unknown = await app.call('GET', '/nope');
+  assert.equal(unknown.status, 404);
+});

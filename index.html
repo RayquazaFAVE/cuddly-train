@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Mining Simulator</title>
+<meta name="description" content="A dungeon mining game. Explore caves, fight monsters, smelt ore, and trade coins." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9B%8F%EF%B8%8F%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="css/style.css?v=22" />
+</head>
+<body>
+  <main id="stage">
+    <canvas id="game" aria-label="Mining Simulator game field"></canvas>
+
+    <!-- ------------------------------------------------------------ HUD -->
+    <div id="hud" class="hud is-hidden">
+      <div class="vitals">
+        <div class="hp-row">
+          <span class="hp-label">HP</span>
+          <div class="hp-track"><div id="hp-fill" class="hp-fill"></div></div>
+          <span id="hp-text" class="hp-text">100</span>
+        </div>
+        <div id="poison-status" class="poison-status is-hidden" role="status" aria-live="polite">POISONED · 10s</div>
+      </div>
+      <div id="area-banner" class="area-banner" aria-live="polite" aria-atomic="true">
+        <span id="area-kicker" class="area-kicker"></span>
+        <span id="stage-name" class="stage-name">Home Base</span>
+        <span id="area-subtitle" class="area-subtitle"></span>
+      </div>
+      <div id="warden-hud" class="warden-hud is-hidden" aria-label="Warden of Darkness health">
+        <div class="warden-hud-label"><span>WARDEN OF DARKNESS</span><span id="warden-phase">PHASE 1</span></div>
+        <div class="warden-hp-track"><div id="warden-hp-fill" class="warden-hp-fill"></div></div>
+      </div>
+      <div class="hud-actions">
+        <button id="pause-btn" class="icon-btn" type="button" title="Pause and save" aria-label="Pause and save">Ⅱ</button>
+        <button id="mute" class="icon-btn" type="button" title="Toggle sound" aria-label="Toggle sound">♪</button>
+      </div>
+    </div>
+
+    <button id="void-power" class="void-power is-hidden" type="button" aria-label="Activate Void Power" title="Void Power · X">
+      <span class="void-key">X</span><span class="void-name">VOID POWER</span><span id="void-status">READY</span>
+    </button>
+
+    <!-- Touch movement is separate from the field, so a second finger can aim and swing. -->
+    <div id="touch-move" class="touch-move" aria-label="Touch joystick for movement">
+      <span class="touch-move-label" aria-hidden="true">MOVE</span>
+      <span id="touch-knob" class="touch-knob" aria-hidden="true"></span>
+    </div>
+
+    <!-- ------------------------------------------------- tool belt + bag -->
+    <div id="dock" class="dock is-hidden">
+      <div id="toolbelt" class="toolbelt" aria-label="Tool belt">
+        <button class="tool" type="button" data-tool="pickaxe" aria-label="Pickaxe">
+          <span class="tool-key">Q</span>
+          <span class="tool-tier" id="pickaxe-tier">EMPTY</span>
+          <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4.5 19.5 14 10" stroke="#8a6a44" stroke-width="2.6" stroke-linecap="round" />
+            <path d="M9.5 6.2c3-2.4 8-2.2 11 1.1-3.4-.6-6.2.2-8.2 2.2-2 2-2.8 4.8-2.2 8.2-3.3-3-3.5-8-1.1-11Z"
+                  fill="#c8d2dd" stroke="#8d99a6" stroke-width=".8" />
+          </svg>
+        </button>
+        <button class="tool" type="button" data-tool="sword" aria-label="Sword">
+          <span class="tool-key">E</span>
+          <span class="tool-tier" id="sword-tier">EMPTY</span>
+          <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M18.5 3.5 21 3l-.5 2.5-9 9-1.5-1.5 8.5-8.5Z" fill="#dfe7ef" stroke="#93a1b0" stroke-width=".8" />
+            <path d="M9 12.5 11.5 15" stroke="#8a6a44" stroke-width="2.4" stroke-linecap="round" />
+            <path d="M6 15.5 8.5 18" stroke="#b08a55" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M4.5 19.5 7 17" stroke="#6b5535" stroke-width="2.4" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="bag-wrap">
+        <button id="bag-page" class="bag-control" type="button" title="Switch inventory bars (−)" aria-label="Switch inventory bar">− <span id="bag-page-label">1/2</span></button>
+        <div id="bag" class="bag" aria-label="Inventory bar"></div>
+        <button id="inventory-open" class="bag-control" type="button" title="Open inventory (Shift)" aria-label="Open inventory">⇧</button>
+      </div>
+    </div>
+
+    <!-- Inventory: tap/click two slots to swap; tools equip separately. -->
+    <section id="inventory-menu" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="inventory-title">
+      <div class="panel inventory-panel">
+        <div class="inventory-heading"><div><span class="storage-eyebrow">YOUR BAG</span><h2 id="inventory-title">Inventory</h2></div>
+          <button id="inventory-close" class="coin-action" type="button" aria-label="Close inventory">Close</button></div>
+        <p class="tagline">Select two slots to swap them. Select a tool, then Equip. Dragging works too.</p>
+        <div class="equipment-row" aria-label="Equipped tools">
+          <button id="equip-pickaxe" class="equipment-slot" type="button"><strong>Pickaxe · Q</strong><span>Empty</span></button>
+          <button id="equip-sword" class="equipment-slot" type="button"><strong>Sword · E</strong><span>Empty</span></button>
+        </div>
+        <div id="inventory-grid" class="inventory-grid" aria-label="20 inventory slots"></div>
+        <p id="inventory-detail" class="inventory-detail" aria-live="polite">Select an item to move, equip or discard it.</p>
+        <div class="inventory-actions">
+          <button id="inventory-equip" class="coin-action" type="button" disabled>Equip selected</button>
+          <button id="inventory-discard" class="coin-action inventory-danger" type="button" disabled>Discard selected</button>
+          <button id="inventory-cancel-discard" class="coin-action is-hidden" type="button">Cancel discard</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ----------------------------------------- Home Base workstations -->
+    <section id="station" class="overlay is-hidden" role="dialog" aria-modal="true" aria-label="Home Base workstation">
+      <div id="station-panel" class="panel station-panel">
+        <!-- MELTER -->
+        <div id="view-melter" class="station-view is-hidden">
+          <h2>Melter</h2>
+          <p class="tagline">Ore on top, coal underneath. Let it glow!</p>
+
+          <div class="ore-picker" role="group" aria-label="Choose ore for the Melter">
+            <span class="ore-picker-label">Choose ore</span>
+            <button id="ore-copper" class="ore-choice is-active" type="button" aria-pressed="true">Copper</button>
+            <button id="ore-iron" class="ore-choice is-iron" type="button" aria-pressed="false">Iron</button>
+            <button id="ore-silver" class="ore-choice" type="button" aria-pressed="false">Silver</button>
+            <button id="ore-titanium" class="ore-choice" type="button" aria-pressed="false">Titanium</button>
+            <button id="ore-bauxite" class="ore-choice is-bauxite" type="button" aria-pressed="false">Bauxite</button>
+          </div>
+          <div class="melter-stack">
+            <button id="slot-input" class="station-slot" type="button" title="Click to load ore; Shift-click to return it">
+              <span id="input-label" class="station-slot-label">Top · Copper ore</span>
+              <span id="input-gem" class="gem"></span>
+              <span id="input-count" class="station-slot-count"></span>
+            </button>
+            <div class="melter-flow" aria-hidden="true">✦</div>
+            <button id="slot-fuel" class="station-slot" type="button" title="Click to load coal; Shift-click to return it">
+              <span class="station-slot-label">Bottom · Coal fuel</span>
+              <span id="fuel-gem" class="gem"></span>
+              <span id="fuel-count" class="station-slot-count"></span>
+            </button>
+          </div>
+
+          <button id="melt-btn" class="btn" type="button" disabled>Melt</button>
+          <p class="hint" id="melter-hint">Click a slot to load it.</p>
+          <button class="btn btn-quiet" type="button" data-close-station>Close</button>
+        </div>
+
+        <!-- FORGE -->
+        <div id="view-forge" class="station-view is-hidden">
+          <h2>Forge</h2>
+          <p class="tagline">Craft a tool from 3 listed materials. Equip it in your inventory.</p>
+          <div id="forge-recipes" class="forge-recipes" aria-label="Tool recipes"></div>
+          <div id="forge-mercury" class="mercury-upgrade is-hidden">
+            <div><strong>Mercury edge</strong><small>Enhance the equipped sword: poison, +10 uses and a full repair. Ghosts and Venom Spiders resist poison.</small><small id="forge-mercury-count">0 Mercury in bag</small></div>
+            <button id="upgrade-mercury" class="coin-action" type="button">3 Mercury</button>
+          </div>
+          <p class="hint" id="forge-hint">Stone, Darkstone and Basalt can be mixed for stone tools.</p>
+          <button class="btn btn-quiet" type="button" data-close-station>Close</button>
+        </div>
+
+        <!-- COIN PRESS -->
+        <div id="view-press" class="station-view is-hidden">
+          <span class="storage-eyebrow">HOME BASE WORKSHOP</span>
+          <h2>Coin Press</h2>
+          <p class="tagline">Turn one metal into one coin. Press a new coin to unlock its trade.</p>
+          <div class="coin-table" aria-label="Coin press recipes">
+            <div class="coin-row">
+              <span class="coin-icon is-copper" aria-hidden="true">C</span>
+              <span class="coin-details"><strong>Copper Coin</strong><small>1 raw Copper → 1 coin · <span id="press-copper-count">0 in bag</span></small></span>
+              <button id="press-copper" class="coin-action" type="button" aria-label="Press Copper Coin">Press</button>
+            </div>
+            <div class="coin-row">
+              <span class="coin-icon is-silver" aria-hidden="true">S</span>
+              <span class="coin-details"><strong>Silver Coin</strong><small>1 raw Silver → 1 coin · <span id="press-silver-count">0 in bag</span></small></span>
+              <button id="press-silver" class="coin-action" type="button" aria-label="Press Silver Coin">Press</button>
+            </div>
+            <div class="coin-row">
+              <span class="coin-icon is-gold" aria-hidden="true">G</span>
+              <span class="coin-details"><strong>Gold Coin</strong><small>1 raw Gold → 1 coin · <span id="press-gold-count">0 in bag</span></small></span>
+              <button id="press-gold" class="coin-action" type="button" aria-label="Press Gold Coin">Press</button>
+            </div>
+            <div class="coin-row">
+              <span class="coin-icon is-aluminum" aria-hidden="true">A</span>
+              <span class="coin-details"><strong>Aluminum Coin</strong><small>1 Aluminum → 1 coin · <span id="press-aluminum-count">0 in bag</span></small></span>
+              <button id="press-aluminum" class="coin-action" type="button" aria-label="Press Aluminum Coin">Press</button>
+            </div>
+          </div>
+          <p class="hint" id="press-hint">Melt Bauxite first to make Aluminum.</p>
+          <button class="btn btn-quiet" type="button" data-close-station>Close</button>
+        </div>
+
+        <!-- COIN TRADER -->
+        <div id="view-trader" class="station-view is-hidden">
+          <span class="storage-eyebrow">HOME BASE MARKET</span>
+          <h2>Coin Trader</h2>
+          <p class="tagline">Trade coins for Coal, or sell Axolotls and polished gems for coins.</p>
+          <div class="coin-table" aria-label="Coin and Axolotl exchange rates">
+            <div class="coin-row">
+              <span class="coin-icon is-copper" aria-hidden="true">C</span>
+              <span class="coin-details"><strong>2 Copper Coins → 1 Coal</strong><small id="trade-copper-status">Available · 0 coins in bag</small></span>
+              <button id="trade-copper" class="coin-action" type="button" aria-label="Trade Copper Coins for Coal">Trade</button>
+            </div>
+            <div class="coin-row">
+              <span class="coin-icon is-silver" aria-hidden="true">S</span>
+              <span class="coin-details"><strong>1 Silver Coin → 1 Coal</strong><small id="trade-silver-status">Locked · press a Silver Coin</small></span>
+              <button id="trade-silver" class="coin-action" type="button" aria-label="Trade Silver Coin for Coal">Locked</button>
+            </div>
+            <div class="coin-row">
+              <span class="coin-icon is-gold" aria-hidden="true">G</span>
+              <span class="coin-details"><strong>1 Gold Coin → 2 Coal</strong><small id="trade-gold-status">Locked · press a Gold Coin</small></span>
+              <button id="trade-gold" class="coin-action" type="button" aria-label="Trade Gold Coin for Coal">Locked</button>
+            </div>
+            <div class="coin-row">
+              <span class="coin-icon is-aluminum" aria-hidden="true">A</span>
+              <span class="coin-details"><strong>1 Aluminum Coin → 4 Coal</strong><small id="trade-aluminum-status">Locked · press an Aluminum Coin</small></span>
+              <button id="trade-aluminum" class="coin-action" type="button" aria-label="Trade Aluminum Coin for Coal">Locked</button>
+            </div>
+            <div class="coin-row">
+              <span class="coin-icon is-axolotl" aria-hidden="true">✿</span>
+              <span class="coin-details"><strong>1 Axolotl → 1 Gold Coin</strong><small id="trade-axolotl-status">0 Axolotls in bag</small></span>
+              <button id="trade-axolotl" class="coin-action" type="button" aria-label="Sell an Axolotl for one Gold Coin">Sell</button>
+            </div>
+          </div>
+          <h3 class="gem-section-title">Polished gems <span>· trade for coins</span></h3>
+          <div id="trader-gems" class="coin-table" aria-label="Sell polished gems"></div>
+          <p class="hint" id="trader-hint">Press each new coin to unlock its coal exchange.</p>
+          <button class="btn btn-quiet" type="button" data-close-station>Close</button>
+        </div>
+
+        <!-- GEM POLISHER -->
+        <div id="view-polisher" class="station-view is-hidden">
+          <span class="storage-eyebrow">HOME BASE · GEM WORKSHOP</span>
+          <h2>Gem Polisher</h2>
+          <p class="tagline">Polish one raw gem into a brilliant collectible. The trader buys polished gems for coins.</p>
+          <div id="polisher-gems" class="coin-table" aria-label="Polish raw gems"></div>
+          <p class="hint" id="polisher-hint" role="status" aria-live="polite">One raw gem makes one polished gem.</p>
+          <button class="btn btn-quiet" type="button" data-close-station>Close</button>
+        </div>
+
+        <!-- ELEVATOR -->
+        <div id="view-elevator" class="station-view is-hidden">
+          <span class="storage-eyebrow">CAVE TRANSIT</span>
+          <h2>Elevator</h2>
+          <p id="elevator-status" class="tagline" role="status" aria-live="polite">Offline. Reach Stage 7 to reactivate the elevator network.</p>
+          <button id="elevator-activate" class="btn btn-small elevator-activate is-hidden" type="button">Reactivate elevators</button>
+          <div id="elevator-floors" class="elevator-floors" aria-label="Elevator destinations"></div>
+          <p class="hint elevator-hint">Use an elevator to travel between visited floors.</p>
+          <button class="btn btn-quiet" type="button" data-close-station>Close</button>
+        </div>
+
+        <!-- STORAGE -->
+        <div id="view-storage" class="station-view is-hidden">
+          <div class="storage-heading">
+            <span class="storage-eyebrow">HOME BASE</span>
+            <h2>Storage Chest</h2>
+            <p class="tagline">A safe place for your hard-earned haul.</p>
+          </div>
+          <div class="storage-table" aria-label="Resources in your bag and storage">
+            <div class="storage-columns" aria-hidden="true">
+              <span>Resource</span><span>Bag</span><span>Stored</span><span></span>
+            </div>
+            <div id="storage-rows"></div>
+          </div>
+          <p class="storage-hint" id="storage-hint">Store or take one at a time · Shift-click for all.</p>
+          <div class="storage-bulk">
+            <button id="deposit-all" class="btn btn-small storage-bulk-btn" type="button">Deposit all</button>
+            <button id="withdraw-all" class="btn btn-small storage-bulk-btn storage-take-all" type="button">Take all</button>
+          </div>
+          <p class="storage-safe">✦ Stored items are safe if you fall in the cave.</p>
+          <button class="btn btn-quiet" type="button" data-close-station>Close</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="toast" class="toast" aria-live="polite"></div>
+
+    <!-- --------------------------------------------------------- screens -->
+    <section id="menu" class="overlay home" aria-label="Main menu">
+      <div class="home-shell">
+        <div class="home-top">
+          <button id="account-open" class="account-chip is-signed-out" type="button"
+                  aria-haspopup="dialog" aria-label="Sign in or create an account">
+            <span id="account-avatar" class="account-avatar" aria-hidden="true">?</span>
+            <span id="account-label" class="account-chip-label">Sign in</span>
+          </button>
+        </div>
+
+        <header class="home-brand">
+          <h1 id="home-logo-slot" class="home-logo">
+            <img id="home-logo" class="home-logo-img" src="assets/logo.png"
+                 alt="" draggable="false" />
+            <span class="home-wordmark">Mining Simulator</span>
+          </h1>
+          <p class="tagline">Your base is safe. The cave below is not.</p>
+        </header>
+
+        <div class="home-columns">
+          <div class="home-actions">
+            <button id="play" class="btn" type="button">Enter the base</button>
+            <button id="continue-save" class="btn save-continue is-hidden" type="button">Continue saved game</button>
+            <div class="home-secondary">
+              <button id="howto-open" class="btn btn-quiet" type="button">How to play</button>
+              <button id="import-save-menu" class="btn btn-quiet save-secondary" type="button">Load save file</button>
+            </div>
+            <p id="menu-save-status" class="save-status" role="status" aria-live="polite">Pause your game to save your progress.</p>
+            <p class="hint">New run: take 6 Stone from Storage, craft both tools at the Forge,
+              then press <kbd>Shift</kbd> to equip them.</p>
+          </div>
+
+          <aside class="home-news" aria-labelledby="news-title">
+            <div class="news-head">
+              <span class="storage-eyebrow">Playtest build</span>
+              <h2 id="news-title">What's New</h2>
+            </div>
+            <figure class="news-shot">
+              <img id="home-shot" class="news-shot-img" src="assets/screenshot.png"
+                   alt="Mining Simulator screenshot" draggable="false" />
+              <span class="news-shot-fallback" aria-hidden="true">Screenshot</span>
+            </figure>
+            <ul class="news-list">
+              <li>Two new depths: <strong>Ancient Mine</strong> and <strong>Steaming Stones</strong>.</li>
+              <li>Defeat the <strong>Warden</strong> in Warden's Core, then unleash Void Power.</li>
+              <li>An elevator network now links every floor you have reached.</li>
+              <li>Home Base upgrades: Coin Press, Coin Trader and Gem Polisher.</li>
+            </ul>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="account" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="account-title">
+      <div class="panel account-panel">
+        <button id="account-cancel" class="panel-back" type="button" aria-label="Back to the title screen">← Back</button>
+        <span class="storage-eyebrow">Your account</span>
+        <h2 id="account-title">Sign in</h2>
+        <p id="account-tagline" class="tagline">A username is all we ask for. Accounts stay in this
+          browser — no email, no personal details, nothing sent anywhere.</p>
+
+        <div class="account-tabs" role="tablist" aria-label="Sign in or create an account">
+          <button id="account-tab-signin" class="account-tab is-active" type="button" role="tab" aria-selected="true">Sign in</button>
+          <button id="account-tab-create" class="account-tab" type="button" role="tab" aria-selected="false">Create account</button>
+        </div>
+
+        <form id="account-form" class="account-form" novalidate>
+          <label class="account-field">
+            <span>Username</span>
+            <input id="account-username" name="username" type="text" autocomplete="username"
+                   maxlength="16" spellcheck="false" placeholder="3–16 letters, numbers or _" />
+          </label>
+          <label class="account-field">
+            <span>Password</span>
+            <input id="account-password" name="password" type="password" autocomplete="current-password"
+                   maxlength="64" placeholder="At least 8 characters" />
+          </label>
+          <label id="account-confirm-row" class="account-field is-hidden">
+            <span>Confirm password</span>
+            <input id="account-confirm" name="confirm" type="password" autocomplete="new-password"
+                   maxlength="64" placeholder="Type it again" />
+          </label>
+          <p id="account-message" class="account-message" role="status" aria-live="polite"></p>
+          <button id="account-submit" class="btn" type="submit">Sign in</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="profile" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="profile-name">
+      <div class="panel profile-panel">
+        <button id="profile-done" class="panel-back" type="button" aria-label="Back to the title screen">← Back</button>
+
+        <div class="profile-head">
+          <span id="profile-avatar" class="account-avatar is-large" aria-hidden="true">M</span>
+          <div class="profile-identity">
+            <span class="storage-eyebrow">Profile</span>
+            <h2 id="profile-name">Miner</h2>
+            <p id="profile-since" class="profile-meta">Local account</p>
+          </div>
+        </div>
+
+        <section class="profile-section">
+          <h3>Username</h3>
+          <div class="profile-rename">
+            <input id="profile-username" type="text" maxlength="16" autocomplete="username"
+                   spellcheck="false" aria-label="New username" />
+            <button id="profile-save-name" class="coin-action" type="button">Save</button>
+          </div>
+          <p id="profile-message" class="account-message" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="profile-section">
+          <h3>Save files</h3>
+          <div id="profile-saves" class="profile-saves"></div>
+          <p class="hint">Downloaded copies live wherever your browser saves files; load one with
+            “Load save file” on the title screen.</p>
+        </section>
+
+        <div class="profile-delete">
+          <button id="profile-delete" class="btn btn-quiet btn-danger" type="button">Delete account</button>
+          <div id="profile-delete-row" class="profile-delete-row is-hidden">
+            <input id="profile-delete-password" type="password" maxlength="64" autocomplete="current-password"
+                   aria-label="Password to confirm account deletion" placeholder="Your password" />
+            <button id="profile-delete-confirm" class="btn btn-quiet btn-danger" type="button">Delete forever</button>
+            <button id="profile-delete-cancel" class="btn btn-quiet" type="button">Cancel</button>
+          </div>
+        </div>
+
+        <div class="profile-actions">
+          <button id="profile-signout" class="btn btn-quiet" type="button">Sign out</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="howto" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+      <div class="panel howto-panel">
+        <h2 id="howto-title">How to play</h2>
+        <p class="tagline">Mine rock and ore, craft better tools, and get back out alive.</p>
+        <ul class="howto">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move</span></li>
+          <li><kbd>Q</kbd><span>Pickaxe — mine rock and ore</span></li>
+          <li><kbd>E</kbd><span>Sword — fight whatever is down there</span></li>
+          <li><kbd>Shift</kbd><span>Open inventory and equip tools</span></li>
+          <li><kbd>−</kbd><span>Switch inventory bars</span></li>
+          <li><kbd>F</kbd><span>Use a nearby elevator or pedestal</span></li>
+          <li><kbd>X</kbd><span>Activate Void Power once unlocked</span></li>
+          <li><span class="mouse-ico"></span><span>Left click or Space to swing the equipped tool</span></li>
+          <li class="touch-howto"><span>Touch: drag MOVE, tap the field to swing</span></li>
+        </ul>
+        <p class="hint">Health recovers after 4 seconds without damage.</p>
+        <p class="hint">Find the stairs to reach Cave Entrance · <kbd>Esc</kbd> to pause</p>
+        <button id="howto-close" class="btn" type="button">Got it</button>
+      </div>
+    </section>
+
+    <section id="pause" class="overlay is-hidden">
+      <div class="panel">
+        <h2>Paused</h2>
+        <p class="tagline">The lantern is still lit.</p>
+        <button id="resume" class="btn" type="button">Keep going</button>
+        <div class="save-actions" aria-label="Save and load progress">
+          <button id="save-browser" class="btn btn-quiet save-primary" type="button">Save to browser</button>
+          <div class="save-file-actions">
+            <button id="export-save" class="btn btn-quiet" type="button">Download save file</button>
+            <button id="import-save-pause" class="btn btn-quiet" type="button">Load save file</button>
+          </div>
+        </div>
+        <p id="pause-save-status" class="save-status" role="status" aria-live="polite">One browser save slot; saving replaces its previous contents. Download a backup file.</p>
+        <p class="hint">Press <kbd>Esc</kbd> to continue</p>
+      </div>
+    </section>
+
+    <section id="save-confirm" class="overlay is-hidden">
+      <div class="panel confirm-panel" role="alertdialog" aria-modal="true" aria-labelledby="save-confirm-title" aria-describedby="save-confirm-message">
+        <h2 id="save-confirm-title">Are you sure?</h2>
+        <p id="save-confirm-message" class="tagline"></p>
+        <div class="confirm-actions">
+          <button id="save-confirm-cancel" class="btn btn-quiet" type="button">Cancel</button>
+          <button id="save-confirm-accept" class="btn" type="button">Continue</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="over" class="overlay is-hidden">
+      <div class="panel">
+        <h2>You were overwhelmed</h2>
+        <p class="tagline" id="over-line">The cave creatures got you.</p>
+        <p class="loss-note">You wake up at Home Base, and <strong>half of every resource</strong> in your bag is gone. Your Storage Chest is safe.</p>
+        <div class="stats">
+          <div class="stat">
+            <span class="stat-label">Ore hauled</span>
+            <span class="stat-value" id="over-ore">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Slimes slain</span>
+            <span class="stat-value" id="over-slimes">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Moles slain</span>
+            <span class="stat-value" id="over-moles">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Prospectors slain</span>
+            <span class="stat-value" id="over-prospectors">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Spiders slain</span>
+            <span class="stat-value" id="over-spiders">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Crabocks slain</span>
+            <span class="stat-value" id="over-crabocks">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Golems slain</span>
+            <span class="stat-value" id="over-golems">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Ghosts slain</span>
+            <span class="stat-value" id="over-ghosts">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Grave Diggers slain</span>
+            <span class="stat-value" id="over-grave-diggers">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Infected Skeletons slain</span>
+            <span class="stat-value" id="over-infected-skeletons">0</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Skeletons slain</span>
+            <span class="stat-value" id="over-skeletons">0</span>
+          </div>
+        </div>
+        <button id="again" class="btn" type="button">Wake up at base</button>
+      </div>
+    </section>
+  </main>
+  <input id="save-file" type="file" accept=".json,application/json" hidden aria-label="Choose a Mining Simulator save file" />
+
+  <!-- If the game script fails to load or boot, say so instead of leaving a
+       dead button on screen. A stale cached script is the usual culprit. -->
+  <script>
+  (function () {
+    function showWarning(detail) {
+      if (document.getElementById('boot-warning')) return;
+      var wrap = document.createElement('div');
+      wrap.id = 'boot-warning';
+      wrap.setAttribute('role', 'alert');
+      wrap.style.cssText = [
+        'position:fixed', 'left:50%', 'bottom:24px', 'transform:translateX(-50%)',
+        'max-width:min(420px,92vw)', 'padding:14px 18px', 'border-radius:14px',
+        'background:rgba(52,16,18,0.96)', 'border:1px solid rgba(255,120,120,0.5)',
+        'color:#ffe9e9', 'font:600 13px/1.5 system-ui,sans-serif', 'z-index:9999',
+        'box-shadow:0 18px 40px -14px rgba(0,0,0,0.9)', 'text-align:center'
+      ].join(';');
+      wrap.innerHTML =
+        '<strong style="display:block;margin-bottom:4px">The game didn\'t start</strong>' +
+        'This is usually a cached copy of an older version. ' +
+        '<a href="" style="color:#ffc861">Reload the page</a>';
+      if (detail) {
+        var pre = document.createElement('div');
+        pre.style.cssText = 'margin-top:8px;font:400 11px/1.4 ui-monospace,monospace;opacity:.7;word-break:break-word';
+        pre.textContent = detail;
+        wrap.appendChild(pre);
+      }
+      document.body.appendChild(wrap);
+    }
+
+    // Only speak up if the game never came up at all. An error thrown later,
+    // once the game is running, is not a boot failure.
+    window.addEventListener('error', function (e) {
+      if (window.MiningSim) return;
+      showWarning(e && e.message ? String(e.message) : '');
+    });
+
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        if (!window.MiningSim) showWarning('js/game.js did not finish loading.');
+      }, 500);
+    });
+  })();
+  </script>
+  <script src="js/cloud-config.js"></script>
+  <script src="js/game.js?v=29"></script>
+</body>
+</html>
