@@ -209,6 +209,25 @@ test('malformed requests are rejected without a crash', async () => {
   assert.equal(unknown.status, 404);
 });
 
+test('browsers may send every method the game uses (CORS preflight covers PUT)', async () => {
+  const { route } = await workerPromise;
+  const d1 = createD1();
+  const env = { DB: d1, ALLOWED_ORIGINS: '' };
+  for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+    const preflight = await route(new Request('https://accounts.test/save', {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://game.example',
+        'access-control-request-method': method,
+        'access-control-request-headers': 'authorization, content-type',
+      },
+    }), env);
+    const allowed = preflight.headers.get('access-control-allow-methods').split(',').map((m) => m.trim());
+    assert.ok(allowed.includes(method), `${method} must be allowed by CORS`);
+    assert.ok(preflight.headers.get('access-control-allow-headers').includes('authorization'));
+  }
+});
+
 test('cloud saves: one slot per account, private to its owner, removed with the account', async () => {
   const app = await createApp();
   const alice = (await signup(app, 'SaveAlice', 'castle-keep-1')).data.token;
