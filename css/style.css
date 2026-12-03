@@ -1201,3 +1201,483 @@ kbd {
 
 /* Hidden discoveries are not advertised before the player finds them. */
 .mercury-upgrade.is-hidden, .storage-row.is-hidden { display: none; }
+
+/* ==========================================================================
+   Home screen
+   ========================================================================== */
+
+/* The title screen is its own layout: logo, actions, and a What's New card.
+   It scrolls as a whole so short landscape phones still reach every button. */
+.overlay.home {
+  place-items: center;
+  overflow-y: auto;
+  padding: clamp(18px, 4vw, 44px) clamp(16px, 4vw, 32px);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(255, 200, 97, 0.10), transparent 55%),
+    radial-gradient(ellipse at 50% 42%,
+      rgba(6, 10, 16, 0.55) 0%,
+      rgba(4, 7, 11, 0.88) 72%,
+      rgba(2, 4, 7, 0.96) 100%);
+}
+
+.home-shell {
+  width: min(940px, 100%);
+  margin: 0 auto;
+  display: grid;
+  gap: clamp(18px, 3vw, 30px);
+  animation: rise-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.home-brand { text-align: center; }
+
+.home-logo {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  min-height: clamp(74px, 14vw, 132px);
+  /* The global h1 gradient is for text; this slot paints the emblem instead. */
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: inherit;
+}
+
+.home-logo-img {
+  display: block;
+  width: auto;
+  height: clamp(76px, 14vw, 132px);
+  max-width: 70vw;
+  filter: drop-shadow(0 14px 30px rgba(0, 0, 0, 0.6));
+}
+
+/* The logo art is a small emblem, so it is shown at a pixel-crisp 2x and the
+   title itself is set in type. If the file is missing, only the wordmark shows. */
+.home-logo.is-missing .home-logo-img { display: none; }
+
+.home-wordmark {
+  display: block;
+  font-size: clamp(26px, 5.2vw, 42px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+  background: linear-gradient(180deg, #ffffff 15%, var(--amber) 125%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+}
+
+.home-brand .tagline {
+  margin: 0;
+  font-size: clamp(13px, 2.6vw, 15px);
+  color: #a9b8c6;
+}
+
+.home-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  align-items: start;
+  gap: clamp(16px, 3vw, 26px);
+}
+
+.home-actions { display: grid; gap: 10px; align-content: start; }
+.home-actions .btn { width: 100%; }
+
+.home-secondary { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.home-secondary .btn { padding: 12px 14px; font-size: 14px; }
+.home-secondary .btn-quiet {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--cream);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.home-actions .hint { margin-top: 2px; text-align: center; }
+.home-actions .save-status { margin-top: 2px; text-align: center; }
+
+.home-news {
+  padding: clamp(14px, 2.4vw, 20px);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(22, 30, 41, 0.92), rgba(12, 17, 25, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  text-align: left;
+}
+
+.news-head { margin-bottom: 10px; }
+.news-head h2 { margin: 0; font-size: clamp(19px, 3.4vw, 23px); }
+.news-head .storage-eyebrow { display: block; margin-bottom: 2px; }
+
+.news-shot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin: 0 0 12px;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background:
+    radial-gradient(circle at 30% 25%, rgba(255, 200, 97, 0.16), transparent 60%),
+    linear-gradient(160deg, #223041, #0a0f16 70%);
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.55);
+}
+
+.news-shot-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  /* The capture is deliberately dark; lift it just enough to read in the card. */
+  filter: brightness(1.12) contrast(1.03);
+}
+
+.news-shot-fallback {
+  color: #7d8d9d;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.news-shot.is-missing .news-shot-img { display: none; }
+
+.news-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #c9d5df;
+}
+
+.news-list li { position: relative; padding-left: 16px; }
+.news-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.52em;
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--amber);
+  box-shadow: 0 0 8px rgba(255, 200, 97, 0.7);
+}
+
+.news-list strong { color: #ffe0a6; font-weight: 700; }
+
+.howto-panel { width: min(470px, 100%); }
+.howto-panel .howto { margin-bottom: 14px; }
+.howto-panel .hint { margin: 6px 0 14px; }
+.howto-panel .btn { margin-top: 4px; }
+
+@media (max-width: 760px) {
+  .home-columns { grid-template-columns: minmax(0, 1fr); }
+  .home-news { order: 2; }
+}
+
+@media (max-width: 420px) {
+  .home-secondary { grid-template-columns: minmax(0, 1fr); }
+  .home-logo { min-height: 64px; }
+  .home-logo-img { height: 76px; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .home-brand .tagline { display: none; }
+  .home-logo { min-height: 0; margin-bottom: 4px; }
+  .home-logo-img { height: 58px; }
+  .home-wordmark { font-size: 21px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-shell { animation: none; }
+}
+
+/* ==========================================================================
+   Accounts and profile
+   ========================================================================== */
+
+.home-top { display: flex; justify-content: flex-end; }
+
+.account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 14px 6px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 22, 31, 0.82);
+  color: var(--cream);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.95);
+  transition: border-color 0.14s ease, transform 0.14s ease, background 0.14s ease;
+}
+
+.account-chip:hover,
+.account-chip:focus-visible {
+  border-color: var(--amber);
+  background: rgba(24, 32, 43, 0.94);
+  transform: translateY(-1px);
+}
+
+.account-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffd88b, var(--amber-deep));
+  color: #33210a;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.account-chip.is-signed-out .account-avatar {
+  background: rgba(255, 255, 255, 0.10);
+  color: #b9c6d2;
+}
+
+.account-chip.is-signed-out .account-chip-label { color: #c7d3de; }
+.account-avatar.is-large { width: 52px; height: 52px; font-size: 21px; }
+
+.account-panel,
+.profile-panel {
+  position: relative;
+  padding-top: 44px;
+  text-align: left;
+}
+
+.account-panel { width: min(430px, 100%); }
+
+.panel-back {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.05);
+  color: #c8d4de;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.panel-back:hover,
+.panel-back:focus-visible { border-color: var(--amber); color: #fff; }
+
+.account-panel .storage-eyebrow,
+.account-panel h2,
+.account-panel .tagline { display: block; text-align: center; }
+
+.account-panel .tagline { margin-bottom: 16px; font-size: 13px; }
+
+.account-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.account-tab {
+  padding: 9px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #9fb0bf;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.account-tab.is-active {
+  background: rgba(255, 200, 97, 0.16);
+  color: #ffe0a6;
+  box-shadow: inset 0 0 0 1px rgba(255, 200, 97, 0.35);
+}
+
+.account-form { display: grid; gap: 12px; }
+
+.account-field {
+  display: grid;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #93a3b4;
+}
+
+.account-field.is-hidden { display: none; }
+
+.account-field input,
+.profile-delete-row input,
+.profile-rename input {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(6, 10, 16, 0.72);
+  color: var(--cream);
+  font: inherit;
+  font-size: 16px; /* keep iOS from zooming the page on focus */
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.account-field input:focus,
+.profile-delete-row input:focus,
+.profile-rename input:focus {
+  outline: 2px solid rgba(255, 200, 97, 0.5);
+  outline-offset: 1px;
+  border-color: var(--amber);
+}
+
+.account-field input::placeholder { color: #6d7d8c; font-weight: 500; }
+
+.account-message {
+  min-height: 16px;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #9fd8b0;
+}
+
+.account-message.is-error { color: #ffb3ab; }
+
+.profile-panel {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.profile-identity h2 { margin: 0; font-size: clamp(21px, 4vw, 26px); }
+.profile-meta { margin: 2px 0 0; font-size: 12px; color: var(--dim); }
+.profile-section { margin-bottom: 16px; }
+
+.profile-section h3 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #8fa0b0;
+}
+
+.profile-rename {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.profile-rename .coin-action { padding: 10px 14px; font-size: 12px; }
+
+.profile-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.profile-actions .btn { width: auto; padding: 11px 22px; font-size: 14px; }
+
+.profile-empty {
+  margin: 0;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  color: #9aabba;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.profile-saves { display: grid; gap: 8px; }
+
+.save-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.save-card-info { display: grid; gap: 2px; min-width: 0; }
+.save-card-info strong { font-size: 13.5px; color: #f2e7cf; }
+.save-card-meta { font-size: 11px; color: #9dafbd; }
+.save-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.save-card-actions .coin-action { padding: 7px 10px; font-size: 11px; }
+.save-card-actions .coin-action:disabled { opacity: 0.4; cursor: not-allowed; }
+.save-card-danger { border-color: #7d4b4b; color: #ffd4cf; }
+.save-card-danger.is-armed { background: rgba(196, 84, 84, 0.22); border-color: #c26565; color: #ffe1dc; }
+
+@media (max-width: 460px) {
+  .account-panel,
+  .profile-panel { padding: 40px 16px 18px; }
+  .profile-head { gap: 11px; }
+  .profile-rename { grid-template-columns: minmax(0, 1fr); }
+  .profile-rename .coin-action { width: 100%; }
+  .save-card { align-items: flex-start; }
+  .save-card-actions { width: 100%; }
+}
+
+.btn-danger {
+  color: #ffd4cf;
+  background: rgba(196, 84, 84, 0.10);
+  border: 1px solid #7d4b4b;
+  box-shadow: none;
+}
+
+.btn-danger:hover { background: rgba(196, 84, 84, 0.18); color: #fff; }
+.btn-danger.is-armed { background: rgba(196, 84, 84, 0.26); border-color: #c26565; }
+.profile-actions { gap: 8px; flex-wrap: wrap; }
+
+.profile-delete { margin-bottom: 12px; }
+.profile-delete > .btn { width: 100%; }
+
+.profile-delete-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 13px;
+  border: 1px solid #7d4b4b;
+  background: rgba(196, 84, 84, 0.08);
+}
+
+.profile-delete-row.is-hidden { display: none; }
+.profile-delete-row .btn { width: 100%; padding: 9px 12px; font-size: 13px; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }

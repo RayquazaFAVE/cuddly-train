@@ -89,6 +89,52 @@ site data, private browsing, or switching browsers can remove or hide them. Brow
 can also be blocked or full. Download a save file for a backup, especially before clearing
 browser data or moving devices. No save is sent to a server.
 
+## Accounts
+
+The title screen has an **account button** in its top-right corner. It opens a sign-in
+sheet with **Sign in** and **Create account** tabs; once signed in, the button shows your
+avatar and username and opens your **profile**, where you can rename yourself, manage save
+files, sign out or delete the account. Creation asks for a username, a password (8+
+characters) and a confirmation — no email address at any point.
+
+The game runs in one of two account modes, chosen by `js/cloud-config.js`:
+
+### Local mode (default)
+
+With `window.MINING_CLOUD = { url: '' }`, accounts live only in this browser:
+`cuddly-train.accounts.v1` holds the records, `cuddly-train.session.v1` remembers the
+signed-in account, and passwords are salted PBKDF2-HMAC-SHA256 hashes (5,000 iterations).
+Nothing leaves the device, accounts do not follow the player to another browser, and
+clearing site data removes them. Forgotten passwords can only be resolved by deleting the
+account (which needs the password) or creating a new one.
+
+### Server mode (real, cross-device accounts)
+
+Put a deployed Worker URL in `js/cloud-config.js` and the game switches over:
+
+- Sign-up and sign-in are checked **on the server**, against a Cloudflare D1 database.
+- Sessions are 32-byte tokens; the database stores only their SHA-256 hashes. Signing in on
+  another device works with the same username and password.
+- The server hashes passwords with PBKDF2-HMAC-SHA256 at 100,000 iterations and applies
+  per-account lockout (8 failures, 5 minutes) and per-network rate limits.
+- Errors never reveal whether a username exists, request bodies are capped, and responses
+  are never cached.
+- The browser keeps only the session token (`cuddly-train.cloud-session.v1`). A cached
+  profile is shown when the server cannot be reached, and signing out clears it.
+
+The full setup — ten minutes, entirely in a browser, on Cloudflare's free plan — is in
+[`server/README.md`](server/README.md). The game keeps working while the server is
+unreachable: it falls back to the cached session, and everything else (playing, saving,
+loading) is unaffected.
+
+**Not built yet:** password recovery (there is no email on file, so the next step is a
+recovery code shown once at sign-up) and cloud saves — the profile still lists the browser
+save, not one stored on the server.
+
+The profile's **Save files** section lists the browser save with its area, save time and
+playtime, and offers **Continue** (loads it exactly like the title screen), **Download**
+(a portable JSON copy) and **Delete** (two clicks to confirm).
+
 ## How a run works
 
 You begin in a lantern-lit Home Base with no tools and **six Stone in Storage**. Take the
@@ -506,6 +552,15 @@ healing delay.
 
 ## The interface
 
+The **home screen** is the title screen: the logo, **Enter the base**, **Continue saved
+game** when a browser save exists, and **Load save file**. **How to play** opens the
+controls sheet; `Esc`, `Enter` or `Space` closes it without starting a run. The
+**account button** sits in the top-right; see [Accounts](#accounts). The **What's New** card
+shows a screenshot and the latest additions. Artwork lives in `assets/`:
+`logo.png` and `screenshot.png` are picked up automatically — see `assets/README.md`.
+If either file is missing, the slot falls back to a built-in placeholder rather than a
+broken image.
+
 Health is top-left and the current area is top-centre. The **tool belt** is bottom-centre
 with the pickaxe (`Q`) and sword (`E` — clicking either one works too), and the
 **inventory** sits just below it.
@@ -524,17 +579,25 @@ remain on the ground until there is room.
 ## How it is built
 
 ```
-index.html          canvas, HUD, tool belt, inventory, station and game screens
-css/style.css       all styling
-js/game.js          levels, mining, storage, combat, physics, renderer, audio
-tests/game.test.js  dependency-free integration tests (Node.js)
+index.html            canvas, HUD, tool belt, inventory, station and game screens
+css/style.css         all styling
+js/game.js            levels, mining, storage, combat, physics, renderer, audio
+js/cloud-config.js    points the game at an account server (empty = local accounts)
+assets/               home-screen artwork (logo.png, screenshot.png)
+server/               Cloudflare Worker + D1 account server, schema and setup guide
+tests/game.test.js    dependency-free integration tests (Node.js)
+tests/worker.test.js  account-server tests against real SQLite
+tests/support/        shared test doubles (in-memory D1, in-process Worker fetch)
 ```
 
-To run the tests with Node.js installed:
+To run the tests with Node.js 22 or newer:
 
 ```bash
-node --test tests/game.test.js
+node --test tests/*.test.js
 ```
+
+The game tests need no browser (they stub the DOM and canvas); the account-server
+tests run the real Worker against Node's built-in SQLite.
 
 Notes on the implementation:
 
@@ -597,6 +660,10 @@ Notes on the implementation:
 
 ## Where to take it next
 
+- **Password recovery** — server accounts collect no email, so a recovery code shown once
+  at sign-up is the natural next step.
+- **Cloud saves** — `server/` already owns a database; adding a `saves` table and wiring
+  the profile's Save files card to it is the obvious follow-on.
 - **More stages** — add another level, its stair targets and new ores or enemies.
 - **More trades** — extend the Coin Trader with additional recipes or rewards; the total
   resources gathered by mining are already tracked in `state.oreHauled`.

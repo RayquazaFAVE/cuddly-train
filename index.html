@@ -6,7 +6,7 @@
 <title>Mining Simulator</title>
 <meta name="description" content="A dungeon mining game. Explore caves, fight monsters, smelt ore, and trade coins." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9B%8F%EF%B8%8F%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="css/style.css?v=21" />
+<link rel="stylesheet" href="css/style.css?v=22" />
 </head>
 <body>
   <main id="stage">
@@ -263,10 +263,144 @@
     <div id="toast" class="toast" aria-live="polite"></div>
 
     <!-- --------------------------------------------------------- screens -->
-    <section id="menu" class="overlay">
-      <div class="panel">
-        <h1>Mining Simulator</h1>
-        <p class="tagline">Your base is safe. The cave below is not.</p>
+    <section id="menu" class="overlay home" aria-label="Main menu">
+      <div class="home-shell">
+        <div class="home-top">
+          <button id="account-open" class="account-chip is-signed-out" type="button"
+                  aria-haspopup="dialog" aria-label="Sign in or create an account">
+            <span id="account-avatar" class="account-avatar" aria-hidden="true">?</span>
+            <span id="account-label" class="account-chip-label">Sign in</span>
+          </button>
+        </div>
+
+        <header class="home-brand">
+          <h1 id="home-logo-slot" class="home-logo">
+            <img id="home-logo" class="home-logo-img" src="assets/logo.png"
+                 alt="" draggable="false" />
+            <span class="home-wordmark">Mining Simulator</span>
+          </h1>
+          <p class="tagline">Your base is safe. The cave below is not.</p>
+        </header>
+
+        <div class="home-columns">
+          <div class="home-actions">
+            <button id="play" class="btn" type="button">Enter the base</button>
+            <button id="continue-save" class="btn save-continue is-hidden" type="button">Continue saved game</button>
+            <div class="home-secondary">
+              <button id="howto-open" class="btn btn-quiet" type="button">How to play</button>
+              <button id="import-save-menu" class="btn btn-quiet save-secondary" type="button">Load save file</button>
+            </div>
+            <p id="menu-save-status" class="save-status" role="status" aria-live="polite">Pause your game to save your progress.</p>
+            <p class="hint">New run: take 6 Stone from Storage, craft both tools at the Forge,
+              then press <kbd>Shift</kbd> to equip them.</p>
+          </div>
+
+          <aside class="home-news" aria-labelledby="news-title">
+            <div class="news-head">
+              <span class="storage-eyebrow">Playtest build</span>
+              <h2 id="news-title">What's New</h2>
+            </div>
+            <figure class="news-shot">
+              <img id="home-shot" class="news-shot-img" src="assets/screenshot.png"
+                   alt="Mining Simulator screenshot" draggable="false" />
+              <span class="news-shot-fallback" aria-hidden="true">Screenshot</span>
+            </figure>
+            <ul class="news-list">
+              <li>Two new depths: <strong>Ancient Mine</strong> and <strong>Steaming Stones</strong>.</li>
+              <li>Defeat the <strong>Warden</strong> in Warden's Core, then unleash Void Power.</li>
+              <li>An elevator network now links every floor you have reached.</li>
+              <li>Home Base upgrades: Coin Press, Coin Trader and Gem Polisher.</li>
+            </ul>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section id="account" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="account-title">
+      <div class="panel account-panel">
+        <button id="account-cancel" class="panel-back" type="button" aria-label="Back to the title screen">← Back</button>
+        <span class="storage-eyebrow">Your account</span>
+        <h2 id="account-title">Sign in</h2>
+        <p id="account-tagline" class="tagline">A username is all we ask for. Accounts stay in this
+          browser — no email, no personal details, nothing sent anywhere.</p>
+
+        <div class="account-tabs" role="tablist" aria-label="Sign in or create an account">
+          <button id="account-tab-signin" class="account-tab is-active" type="button" role="tab" aria-selected="true">Sign in</button>
+          <button id="account-tab-create" class="account-tab" type="button" role="tab" aria-selected="false">Create account</button>
+        </div>
+
+        <form id="account-form" class="account-form" novalidate>
+          <label class="account-field">
+            <span>Username</span>
+            <input id="account-username" name="username" type="text" autocomplete="username"
+                   maxlength="16" spellcheck="false" placeholder="3–16 letters, numbers or _" />
+          </label>
+          <label class="account-field">
+            <span>Password</span>
+            <input id="account-password" name="password" type="password" autocomplete="current-password"
+                   maxlength="64" placeholder="At least 8 characters" />
+          </label>
+          <label id="account-confirm-row" class="account-field is-hidden">
+            <span>Confirm password</span>
+            <input id="account-confirm" name="confirm" type="password" autocomplete="new-password"
+                   maxlength="64" placeholder="Type it again" />
+          </label>
+          <p id="account-message" class="account-message" role="status" aria-live="polite"></p>
+          <button id="account-submit" class="btn" type="submit">Sign in</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="profile" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="profile-name">
+      <div class="panel profile-panel">
+        <button id="profile-done" class="panel-back" type="button" aria-label="Back to the title screen">← Back</button>
+
+        <div class="profile-head">
+          <span id="profile-avatar" class="account-avatar is-large" aria-hidden="true">M</span>
+          <div class="profile-identity">
+            <span class="storage-eyebrow">Profile</span>
+            <h2 id="profile-name">Miner</h2>
+            <p id="profile-since" class="profile-meta">Local account</p>
+          </div>
+        </div>
+
+        <section class="profile-section">
+          <h3>Username</h3>
+          <div class="profile-rename">
+            <input id="profile-username" type="text" maxlength="16" autocomplete="username"
+                   spellcheck="false" aria-label="New username" />
+            <button id="profile-save-name" class="coin-action" type="button">Save</button>
+          </div>
+          <p id="profile-message" class="account-message" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="profile-section">
+          <h3>Save files</h3>
+          <div id="profile-saves" class="profile-saves"></div>
+          <p class="hint">Downloaded copies live wherever your browser saves files; load one with
+            “Load save file” on the title screen.</p>
+        </section>
+
+        <div class="profile-delete">
+          <button id="profile-delete" class="btn btn-quiet btn-danger" type="button">Delete account</button>
+          <div id="profile-delete-row" class="profile-delete-row is-hidden">
+            <input id="profile-delete-password" type="password" maxlength="64" autocomplete="current-password"
+                   aria-label="Password to confirm account deletion" placeholder="Your password" />
+            <button id="profile-delete-confirm" class="btn btn-quiet btn-danger" type="button">Delete forever</button>
+            <button id="profile-delete-cancel" class="btn btn-quiet" type="button">Cancel</button>
+          </div>
+        </div>
+
+        <div class="profile-actions">
+          <button id="profile-signout" class="btn btn-quiet" type="button">Sign out</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="howto" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+      <div class="panel howto-panel">
+        <h2 id="howto-title">How to play</h2>
+        <p class="tagline">Mine rock and ore, craft better tools, and get back out alive.</p>
         <ul class="howto">
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move</span></li>
           <li><kbd>Q</kbd><span>Pickaxe — mine rock and ore</span></li>
@@ -278,13 +412,9 @@
           <li><span class="mouse-ico"></span><span>Left click or Space to swing the equipped tool</span></li>
           <li class="touch-howto"><span>Touch: drag MOVE, tap the field to swing</span></li>
         </ul>
-        <button id="continue-save" class="btn save-continue is-hidden" type="button">Continue saved game</button>
-        <button id="play" class="btn" type="button">Enter the base</button>
-        <button id="import-save-menu" class="btn btn-quiet save-secondary" type="button">Load save file</button>
-        <p id="menu-save-status" class="save-status" role="status" aria-live="polite">Pause your game to save your progress.</p>
-        <p class="hint">New run: take 6 Stone from Storage, craft both tools at the Forge, then press Shift to equip them.</p>
         <p class="hint">Health recovers after 4 seconds without damage.</p>
         <p class="hint">Find the stairs to reach Cave Entrance · <kbd>Esc</kbd> to pause</p>
+        <button id="howto-close" class="btn" type="button">Got it</button>
       </div>
     </section>
 
@@ -416,6 +546,7 @@
     });
   })();
   </script>
-  <script src="js/game.js?v=28"></script>
+  <script src="js/cloud-config.js"></script>
+  <script src="js/game.js?v=29"></script>
 </body>
 </html>

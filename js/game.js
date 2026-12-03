@@ -404,6 +404,42 @@
     pauseBtn: document.getElementById('pause-btn'),
     mute: document.getElementById('mute'),
     menu: document.getElementById('menu'),
+    howto: document.getElementById('howto'),
+    howtoOpen: document.getElementById('howto-open'),
+    howtoClose: document.getElementById('howto-close'),
+    accountOpen: document.getElementById('account-open'),
+    accountAvatar: document.getElementById('account-avatar'),
+    accountLabel: document.getElementById('account-label'),
+    accountPanel: document.getElementById('account'),
+    accountTitle: document.getElementById('account-title'),
+    accountForm: document.getElementById('account-form'),
+    accountUsername: document.getElementById('account-username'),
+    accountPassword: document.getElementById('account-password'),
+    accountConfirm: document.getElementById('account-confirm'),
+    accountConfirmRow: document.getElementById('account-confirm-row'),
+    accountMessage: document.getElementById('account-message'),
+    accountSubmit: document.getElementById('account-submit'),
+    accountCancel: document.getElementById('account-cancel'),
+    accountTabSignin: document.getElementById('account-tab-signin'),
+    accountTabCreate: document.getElementById('account-tab-create'),
+    profilePanel: document.getElementById('profile'),
+    profileAvatar: document.getElementById('profile-avatar'),
+    profileName: document.getElementById('profile-name'),
+    profileSince: document.getElementById('profile-since'),
+    profileUsername: document.getElementById('profile-username'),
+    profileSaveName: document.getElementById('profile-save-name'),
+    profileMessage: document.getElementById('profile-message'),
+    profileSaves: document.getElementById('profile-saves'),
+    profileSignout: document.getElementById('profile-signout'),
+    profileDelete: document.getElementById('profile-delete'),
+    profileDeleteRow: document.getElementById('profile-delete-row'),
+    profileDeletePassword: document.getElementById('profile-delete-password'),
+    profileDeleteConfirm: document.getElementById('profile-delete-confirm'),
+    profileDeleteCancel: document.getElementById('profile-delete-cancel'),
+    accountTagline: document.getElementById('account-tagline'),
+    profileDone: document.getElementById('profile-done'),
+    homeLogo: document.getElementById('home-logo'),
+    homeShot: document.getElementById('home-shot'),
     pause: document.getElementById('pause'),
     station: document.getElementById('station'),
     stationPanel: document.getElementById('station-panel'),
@@ -2760,6 +2796,21 @@
         e.preventDefault();
       }
       return; // do not change the run underneath the confirmation
+    }
+    // Title-screen overlays (controls sheet, sign-in, profile) swallow game
+    // shortcuts; Escape dismisses whichever one is on top.
+    const overlay = howtoVisible() ? 'howto' : profileVisible() ? 'profile' : accountPanelVisible() ? 'account' : null;
+    if (overlay) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (overlay === 'howto') closeHowto();
+        else if (overlay === 'profile') closeProfile();
+        else closeAccountPanel();
+      } else if (overlay === 'howto' && (e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        closeHowto();
+      }
+      return;
     }
     // Let focused menu buttons keep their normal keyboard activation; Space is
     // still the equipped-tool shortcut whenever the game is being played.
@@ -7594,6 +7645,841 @@
 
   /* ------------------------------------------------------------ game flow */
 
+  /* ------------------------------------------------------- home screen */
+
+  function howtoVisible() {
+    return !!el.howto && !el.howto.classList.contains('is-hidden');
+  }
+
+  function openHowto() {
+    if (!el.howto) return;
+    el.howto.classList.remove('is-hidden');
+    if (el.howtoClose && el.howtoClose.focus) el.howtoClose.focus({ preventScroll: true });
+  }
+
+  function closeHowto() {
+    if (!howtoVisible()) return;
+    el.howto.classList.add('is-hidden');
+    if (el.howtoOpen && el.howtoOpen.focus) el.howtoOpen.focus({ preventScroll: true });
+  }
+
+  // The logo and screenshot live in assets/. Until those files are dropped in,
+  // the slot marks itself missing and the CSS-drawn placeholder shows instead,
+  // so the title screen never displays a broken image.
+  function watchArtwork(img) {
+    if (!img || !img.addEventListener) return;
+    const markMissing = () => {
+      if (img.parentElement) img.parentElement.classList.add('is-missing');
+    };
+    img.addEventListener('error', markMissing);
+    if (img.complete === true && img.naturalWidth === 0) markMissing();
+  }
+
+  function primeHomeArtwork() {
+    watchArtwork(el.homeLogo);
+    watchArtwork(el.homeShot);
+  }
+
+  /* ----------------------------------------------------------- accounts
+     A local-only account: a username, a salted PBKDF2 password hash and the
+     date it was made, kept in localStorage on this device. There is no server,
+     so nothing is verified anywhere else and two devices keep separate books. */
+
+  const ACCOUNT_STORE_KEY = 'cuddly-train.accounts.v1';
+  const ACCOUNT_SESSION_KEY = 'cuddly-train.session.v1';
+  const ACCOUNT_ITERATIONS = 5000;
+  const ACCOUNT_NAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/;
+  const ACCOUNT_MIN_PASSWORD = 8;
+
+  // Set js/cloud-config.js to switch from browser-only accounts to the real
+  // server (server/worker.mjs). Empty url = local accounts, exactly as before.
+  const cloudConfig = (typeof window !== 'undefined' && window.MINING_CLOUD) || {};
+  const CLOUD_URL = String(cloudConfig.url || '').replace(/\/+$/, '');
+  const CLOUD_SESSION_KEY = 'cuddly-train.cloud-session.v1';
+
+  let account = null;          // { id, username, createdAt } while signed in
+  let accountMode = 'signin';  // 'signin' | 'create'
+  let saveDeleteArmed = false;
+  let cloudToken = null;
+  let accountBusy = false;
+  let profileBusy = false;
+
+  function cloudEnabled() {
+    return !!CLOUD_URL;
+  }
+
+  const ROTR = (value, bits) => (value >>> bits) | (value << (32 - bits));
+
+  function utf8Bytes(text) {
+    const source = String(text);
+    if (typeof TextEncoder === 'function') return new TextEncoder().encode(source);
+    const out = [];
+    for (let i = 0; i < source.length; i++) {
+      let code = source.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < source.length) {
+        const next = source.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          code = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+          i++;
+        }
+      }
+      if (code < 0x80) out.push(code);
+      else if (code < 0x800) out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+      else if (code < 0x10000) out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+      else out.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    }
+    return new Uint8Array(out);
+  }
+
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  function sha256(bytes) {
+    const state = new Uint32Array([
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ]);
+    const padded = new Uint8Array((((bytes.length + 9) + 63) >> 6) << 6);
+    padded.set(bytes);
+    padded[bytes.length] = 0x80;
+    const paddedView = new DataView(padded.buffer);
+    const bitLength = bytes.length * 8;
+    paddedView.setUint32(padded.length - 8, Math.floor(bitLength / 0x100000000));
+    paddedView.setUint32(padded.length - 4, bitLength >>> 0);
+
+    const w = new Uint32Array(64);
+    for (let offset = 0; offset < padded.length; offset += 64) {
+      for (let i = 0; i < 16; i++) w[i] = paddedView.getUint32(offset + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = ROTR(w[i - 15], 7) ^ ROTR(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = ROTR(w[i - 2], 17) ^ ROTR(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = state[0], b = state[1], c = state[2], d = state[3];
+      let e = state[4], f = state[5], g = state[6], h = state[7];
+      for (let i = 0; i < 64; i++) {
+        const s1 = ROTR(e, 6) ^ ROTR(e, 11) ^ ROTR(e, 25);
+        const choose = (e & f) ^ (~e & g);
+        const t1 = (h + s1 + choose + SHA256_K[i] + w[i]) >>> 0;
+        const s0 = ROTR(a, 2) ^ ROTR(a, 13) ^ ROTR(a, 22);
+        const majority = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (s0 + majority) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      state[0] = (state[0] + a) >>> 0; state[1] = (state[1] + b) >>> 0;
+      state[2] = (state[2] + c) >>> 0; state[3] = (state[3] + d) >>> 0;
+      state[4] = (state[4] + e) >>> 0; state[5] = (state[5] + f) >>> 0;
+      state[6] = (state[6] + g) >>> 0; state[7] = (state[7] + h) >>> 0;
+    }
+    const digest = new Uint8Array(32);
+    const digestView = new DataView(digest.buffer);
+    for (let i = 0; i < 8; i++) digestView.setUint32(i * 4, state[i]);
+    return digest;
+  }
+
+  function hmacSha256(key, message) {
+    let block = key.length > 64 ? sha256(key) : key;
+    const inner = new Uint8Array(64 + message.length);
+    const outer = new Uint8Array(64 + 32);
+    for (let i = 0; i < 64; i++) {
+      const byte = i < block.length ? block[i] : 0;
+      inner[i] = byte ^ 0x36;
+      outer[i] = byte ^ 0x5c;
+    }
+    inner.set(message, 64);
+    outer.set(sha256(inner), 64);
+    return sha256(outer);
+  }
+
+  function pbkdf2Sha256(password, salt, iterations) {
+    const salted = new Uint8Array(salt.length + 4);
+    salted.set(salt);
+    new DataView(salted.buffer).setUint32(salt.length, 1); // single 32-byte block
+    let u = hmacSha256(password, salted);
+    const result = u.slice();
+    for (let round = 1; round < iterations; round++) {
+      u = hmacSha256(password, u);
+      for (let i = 0; i < 32; i++) result[i] ^= u[i];
+    }
+    return result;
+  }
+
+  function bytesToHex(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+    return out;
+  }
+
+  function hexToBytes(text) {
+    const clean = String(text).replace(/[^0-9a-f]/gi, '');
+    const out = new Uint8Array(Math.floor(clean.length / 2));
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+
+  function randomSaltHex() {
+    const bytes = new Uint8Array(16);
+    const provider = typeof window !== 'undefined' && window.crypto;
+    if (provider && provider.getRandomValues) provider.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    return bytesToHex(bytes);
+  }
+
+  function hashPassword(password, saltHex) {
+    return bytesToHex(pbkdf2Sha256(utf8Bytes(password), hexToBytes(saltHex), ACCOUNT_ITERATIONS));
+  }
+
+  function storageAvailable() {
+    return !!window.localStorage;
+  }
+
+  function readAccountStore() {
+    if (!storageAvailable()) return [];
+    try {
+      const raw = window.localStorage.getItem(ACCOUNT_STORE_KEY);
+      if (!raw) return [];
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return [];
+      return list.filter((entry) => entry && typeof entry.username === 'string' &&
+        typeof entry.salt === 'string' && typeof entry.hash === 'string');
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function writeAccountStore(list) {
+    if (!storageAvailable()) throw new Error('Browser storage is unavailable, so accounts cannot be saved.');
+    window.localStorage.setItem(ACCOUNT_STORE_KEY, JSON.stringify(list));
+  }
+
+  function findAccountRecord(list, username) {
+    const wanted = String(username).toLowerCase();
+    return list.find((entry) => entry.username.toLowerCase() === wanted) || null;
+  }
+
+  function publicAccount(record) {
+    return { id: record.id, username: record.username, createdAt: record.createdAt };
+  }
+
+  function rememberSession() {
+    try {
+      if (!storageAvailable()) return;
+      if (account) window.localStorage.setItem(ACCOUNT_SESSION_KEY, JSON.stringify({ id: account.id }));
+      else window.localStorage.removeItem(ACCOUNT_SESSION_KEY);
+    } catch (err) { /* a forgotten session just means signing in again */ }
+  }
+
+  function restoreAccountSession() {
+    if (cloudEnabled()) {
+      const saved = readCloudSession();
+      if (saved) {
+        cloudToken = saved.token;
+        account = { ...saved.user, cloud: true };
+        refreshAccountUI();
+        validateCloudSession();
+      }
+      return;
+    }
+    try {
+      if (!storageAvailable()) return;
+      const raw = window.localStorage.getItem(ACCOUNT_SESSION_KEY);
+      if (!raw) return;
+      const session = JSON.parse(raw);
+      const record = readAccountStore().find((entry) => entry.id === session.id);
+      if (record) account = publicAccount(record);
+      else window.localStorage.removeItem(ACCOUNT_SESSION_KEY);
+    } catch (err) {
+      try { window.localStorage.removeItem(ACCOUNT_SESSION_KEY); } catch (ignored) { /* stay signed out */ }
+    }
+  }
+
+  function validateNewCredentials(username, password, confirmation) {
+    if (!ACCOUNT_NAME_PATTERN.test(username)) return 'Use 3–16 letters, numbers or underscores for the username.';
+    if (String(password).length < ACCOUNT_MIN_PASSWORD) return `Passwords need at least ${ACCOUNT_MIN_PASSWORD} characters.`;
+    if (confirmation !== undefined && password !== confirmation) return 'The two passwords do not match.';
+    return '';
+  }
+
+  function createAccount(username, password, confirmation) {
+    const name = String(username || '').trim();
+    const problem = validateNewCredentials(name, String(password || ''), String(confirmation || ''));
+    if (problem) return { ok: false, error: problem };
+    const list = readAccountStore();
+    if (findAccountRecord(list, name)) return { ok: false, error: 'That username is already taken on this device.' };
+    const salt = randomSaltHex();
+    const record = {
+      id: `acct_${Date.now().toString(36)}_${salt.slice(0, 8)}`,
+      username: name,
+      salt,
+      hash: hashPassword(String(password), salt),
+      iterations: ACCOUNT_ITERATIONS,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      writeAccountStore([...list, record]);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+    account = publicAccount(record);
+    rememberSession();
+    refreshAccountUI();
+    return { ok: true, account: publicAccount(record) };
+  }
+
+  function signIn(username, password) {
+    const name = String(username || '').trim();
+    if (!name || !password) return { ok: false, error: 'Enter your username and password.' };
+    const list = readAccountStore();
+    const record = findAccountRecord(list, name);
+    if (!record) return { ok: false, error: 'No account with that username on this device.' };
+    if (hashPassword(String(password), record.salt) !== record.hash) {
+      return { ok: false, error: 'That password does not match.' };
+    }
+    account = publicAccount(record);
+    rememberSession();
+    refreshAccountUI();
+    return { ok: true, account: publicAccount(record) };
+  }
+
+  async function signOutAccount() {
+    if (cloudEnabled() && cloudToken) {
+      try {
+        await cloudRequest('/logout', { method: 'POST' });
+      } catch (err) {
+        // The local session is dropped either way; a dead server should not
+        // trap the player in a signed-in state.
+      }
+      cloudToken = null;
+      saveCloudSession(null);
+    }
+    account = null;
+    rememberSession();
+    closeProfile();
+    refreshAccountUI();
+    return true;
+  }
+
+  function renameAccount(username) {
+    if (!account) return { ok: false, error: 'Sign in first.' };
+    const name = String(username || '').trim();
+    if (!ACCOUNT_NAME_PATTERN.test(name)) return { ok: false, error: 'Use 3–16 letters, numbers or underscores.' };
+    const list = readAccountStore();
+    const clash = findAccountRecord(list, name);
+    if (clash && clash.id !== account.id) return { ok: false, error: 'That username is already taken on this device.' };
+    const record = list.find((entry) => entry.id === account.id);
+    if (!record) return { ok: false, error: 'That account is no longer stored here.' };
+    record.username = name;
+    try {
+      writeAccountStore(list);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+    account.username = name;
+    refreshAccountUI();
+    return { ok: true };
+  }
+
+  function deleteAccount(password) {
+    if (!account) return { ok: false, error: 'Sign in first.' };
+    const list = readAccountStore();
+    const record = list.find((entry) => entry.id === account.id);
+    if (!record) return { ok: false, error: 'That account is no longer stored here.' };
+    if (hashPassword(String(password || ''), record.salt) !== record.hash) {
+      return { ok: false, error: 'That password does not match.' };
+    }
+    try {
+      writeAccountStore(list.filter((entry) => entry.id !== account.id));
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+    account = null;
+    rememberSession();
+    refreshAccountUI();
+    closeProfile();
+    return { ok: true };
+  }
+
+
+  /* ------------------------------------------------- cloud accounts
+     Real, server-side accounts. Everything below is dormant until
+     js/cloud-config.js holds a Worker URL; the local system above keeps
+     working as the offline fallback. */
+
+  function readCloudSession() {
+    try {
+      if (!storageAvailable()) return null;
+      const raw = window.localStorage.getItem(CLOUD_SESSION_KEY);
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved.token !== 'string' || !saved.user || typeof saved.user.username !== 'string') return null;
+      return saved;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function saveCloudSession(token, user) {
+    try {
+      if (!storageAvailable()) return;
+      if (token && user) window.localStorage.setItem(CLOUD_SESSION_KEY, JSON.stringify({ token, user }));
+      else window.localStorage.removeItem(CLOUD_SESSION_KEY);
+    } catch (err) { /* the session simply will not survive a refresh */ }
+  }
+
+  async function cloudRequest(path, options = {}) {
+    const send = typeof window !== 'undefined' && window.fetch ? window.fetch.bind(window) : null;
+    if (!send) throw new Error('This browser cannot reach the account server.');
+    let response;
+    try {
+      response = await send(`${CLOUD_URL}${path}`, {
+        method: options.method || 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(cloudToken ? { Authorization: `Bearer ${cloudToken}` } : {}),
+        },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      });
+    } catch (err) {
+      throw new Error('Could not reach the account server. Check your connection and try again.');
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (err) {
+      data = null;
+    }
+    if (!response.ok) {
+      const error = new Error((data && data.error) || `The account server answered ${response.status}.`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  async function cloudSignUp(username, password) {
+    const data = await cloudRequest('/signup', { method: 'POST', body: { username, password } });
+    cloudToken = data.token;
+    saveCloudSession(data.token, data.user);
+    account = { ...data.user, cloud: true };
+    refreshAccountUI();
+    return { ok: true, account };
+  }
+
+  async function cloudSignIn(username, password) {
+    const data = await cloudRequest('/login', { method: 'POST', body: { username, password } });
+    cloudToken = data.token;
+    saveCloudSession(data.token, data.user);
+    account = { ...data.user, cloud: true };
+    refreshAccountUI();
+    return { ok: true, account };
+  }
+
+  async function cloudRename(username) {
+    const data = await cloudRequest('/me', { method: 'PATCH', body: { username } });
+    account = { ...account, username: data.user.username };
+    saveCloudSession(cloudToken, data.user);
+    refreshAccountUI();
+    return data.user;
+  }
+
+  async function cloudDelete(password) {
+    await cloudRequest('/me', { method: 'DELETE', body: { password } });
+    cloudToken = null;
+    saveCloudSession(null);
+    account = null;
+    refreshAccountUI();
+    closeProfile();
+  }
+
+  async function validateCloudSession() {
+    try {
+      const data = await cloudRequest('/me');
+      account = { ...data.user, cloud: true };
+      saveCloudSession(cloudToken, data.user);
+      refreshAccountUI();
+      if (profileVisible()) refreshProfile();
+    } catch (err) {
+      if (err.status === 401) {
+        cloudToken = null;
+        saveCloudSession(null);
+        account = null;
+        refreshAccountUI();
+      }
+      // Any other failure (offline, server down) keeps the cached profile.
+    }
+  }
+
+  function refreshAccountCopy() {
+    if (!el.accountTagline) return;
+    el.accountTagline.textContent = cloudEnabled()
+      ? 'Your account works on any device. Just a username and password — no email, no personal details.'
+      : 'A username is all we ask for. Accounts stay in this browser — no email, no personal details, nothing sent anywhere.';
+  }
+
+  function setAccountBusy(busy) {
+    accountBusy = !!busy;
+    if (!el.accountSubmit) return;
+    el.accountSubmit.disabled = !!busy;
+    el.accountSubmit.textContent = busy
+      ? 'Working…'
+      : accountMode === 'create' ? 'Create account' : 'Sign in';
+  }
+
+  function setProfileBusy(busy) {
+    profileBusy = !!busy;
+    for (const node of [el.profileSaveName, el.profileDeleteConfirm, el.profileSignout, el.profileDeleteCancel]) {
+      if (node) node.disabled = !!busy;
+    }
+    if (el.profileSaveName) el.profileSaveName.textContent = busy ? 'Working…' : 'Save';
+  }
+
+  /* --------------------------------------------------- account screens */
+
+  function accountPanelVisible() {
+    return !!el.accountPanel && !el.accountPanel.classList.contains('is-hidden');
+  }
+
+  function profileVisible() {
+    return !!el.profilePanel && !el.profilePanel.classList.contains('is-hidden');
+  }
+
+  function setAccountMessage(message, isError) {
+    if (!el.accountMessage) return;
+    el.accountMessage.textContent = message || '';
+    el.accountMessage.classList.toggle('is-error', !!isError);
+  }
+
+  function setProfileMessage(message, isError) {
+    if (!el.profileMessage) return;
+    el.profileMessage.textContent = message || '';
+    el.profileMessage.classList.toggle('is-error', !!isError);
+  }
+
+  function refreshAccountUI() {
+    if (!el.accountOpen) return;
+    const signedIn = !!account;
+    el.accountOpen.classList.toggle('is-signed-out', !signedIn);
+    el.accountOpen.setAttribute('aria-label', signedIn ? 'Open your profile' : 'Sign in or create an account');
+    if (el.accountLabel) el.accountLabel.textContent = signedIn ? account.username : 'Sign in';
+    if (el.accountAvatar) el.accountAvatar.textContent = signedIn ? account.username.charAt(0).toUpperCase() : '?';
+  }
+
+  function applyAccountMode() {
+    const creating = accountMode === 'create';
+    if (el.accountTitle) el.accountTitle.textContent = creating ? 'Create account' : 'Sign in';
+    if (el.accountSubmit) el.accountSubmit.textContent = creating ? 'Create account' : 'Sign in';
+    if (el.accountConfirmRow) el.accountConfirmRow.classList.toggle('is-hidden', !creating);
+    if (el.accountPassword) el.accountPassword.setAttribute('autocomplete', creating ? 'new-password' : 'current-password');
+    if (el.accountTabSignin) {
+      el.accountTabSignin.classList.toggle('is-active', !creating);
+      el.accountTabSignin.setAttribute('aria-selected', String(!creating));
+    }
+    if (el.accountTabCreate) {
+      el.accountTabCreate.classList.toggle('is-active', creating);
+      el.accountTabCreate.setAttribute('aria-selected', String(creating));
+    }
+  }
+
+  function openAccountPanel() {
+    if (account) return openProfile();
+    if (!el.accountPanel) return;
+    accountMode = 'signin';
+    applyAccountMode();
+    refreshAccountCopy();
+    setAccountMessage('', false);
+    if (el.accountUsername) el.accountUsername.value = '';
+    if (el.accountPassword) el.accountPassword.value = '';
+    if (el.accountConfirm) el.accountConfirm.value = '';
+    el.accountPanel.classList.remove('is-hidden');
+    if (el.accountUsername && el.accountUsername.focus) el.accountUsername.focus({ preventScroll: true });
+  }
+
+  function closeAccountPanel() {
+    if (!accountPanelVisible()) return;
+    el.accountPanel.classList.add('is-hidden');
+    if (el.accountOpen && el.accountOpen.focus) el.accountOpen.focus({ preventScroll: true });
+  }
+
+  async function submitAccountForm(event) {
+    if (event && event.preventDefault) event.preventDefault();
+    if (accountBusy) return { ok: false, error: 'Still working on the last attempt.' };
+    const username = el.accountUsername ? el.accountUsername.value : '';
+    const password = el.accountPassword ? el.accountPassword.value : '';
+    const confirmation = el.accountConfirm ? el.accountConfirm.value : '';
+    if (accountMode === 'create') {
+      const problem = validateNewCredentials(
+        String(username || '').trim(), String(password || ''), String(confirmation || ''),
+      );
+      if (problem) {
+        setAccountMessage(problem, true);
+        return { ok: false, error: problem };
+      }
+    }
+    setAccountBusy(true);
+    try {
+      const result = cloudEnabled()
+        ? (accountMode === 'create'
+          ? await cloudSignUp(username, password)
+          : await cloudSignIn(username, password))
+        : (accountMode === 'create'
+          ? createAccount(username, password, confirmation)
+          : signIn(username, password));
+      if (!result.ok) {
+        setAccountMessage(result.error, true);
+        if (el.accountPassword) el.accountPassword.value = '';
+        return result;
+      }
+      setAccountMessage('', false);
+      closeAccountPanel();
+      openProfile();
+      return result;
+    } catch (err) {
+      const result = { ok: false, error: err.message || 'Could not reach the account server.' };
+      setAccountMessage(result.error, true);
+      if (el.accountPassword) el.accountPassword.value = '';
+      return result;
+    } finally {
+      setAccountBusy(false);
+    }
+  }
+
+  function formatPlaytime(seconds) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (hours) return `${hours}h ${minutes}m`;
+    if (minutes) return `${minutes}m`;
+    return `${total}s`;
+  }
+
+  function browserSaveSummary() {
+    let text = null;
+    try {
+      text = browserSaveText();
+    } catch (err) {
+      text = null;
+    }
+    if (!text) return { exists: false };
+    try {
+      const data = JSON.parse(text);
+      const area = data && AREA_NAMES[data.currentLevel];
+      const savedAt = data ? Date.parse(data.savedAt) : NaN;
+      return {
+        exists: true, text, area: area || 'Unreadable save', damaged: !area,
+        savedAt: Number.isFinite(savedAt) ? savedAt : null,
+        seconds: (data && data.state && Number(data.state.time)) || 0,
+      };
+    } catch (err) {
+      return { exists: true, text, area: 'Unreadable save', damaged: true, savedAt: null, seconds: 0 };
+    }
+  }
+
+  function saveCardButton(label, action, variant) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `coin-action${variant ? ' ' + variant : ''}`;
+    button.textContent = label;
+    button.dataset.saveAction = action;
+    return button;
+  }
+
+  function renderProfileSaves() {
+    const host = el.profileSaves;
+    if (!host) return;
+    host.innerHTML = '';
+    saveDeleteArmed = false;
+    const summary = browserSaveSummary();
+    if (!summary.exists) {
+      const empty = document.createElement('p');
+      empty.className = 'profile-empty';
+      empty.textContent = 'No save file in this browser yet. Pause a run and choose Save to browser.';
+      host.appendChild(empty);
+      return;
+    }
+
+    const card = document.createElement('div');
+    card.className = 'save-card';
+
+    const info = document.createElement('div');
+    info.className = 'save-card-info';
+    const title = document.createElement('strong');
+    title.textContent = summary.area;
+    const meta = document.createElement('span');
+    meta.className = 'save-card-meta';
+    meta.textContent = summary.damaged
+      ? 'This save cannot be read here.'
+      : `${summary.savedAt ? new Date(summary.savedAt).toLocaleString() : 'Unknown date'} · ${formatPlaytime(summary.seconds)} played`;
+    info.appendChild(title);
+    info.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'save-card-actions';
+
+    const load = saveCardButton('Continue', 'load');
+    load.disabled = summary.damaged;
+    load.addEventListener('click', () => {
+      closeProfile();
+      loadBrowserSave();
+    });
+
+    const download = saveCardButton('Download', 'download');
+    download.disabled = summary.damaged;
+    download.addEventListener('click', () => {
+      try {
+        downloadSaveText(summary.text);
+        setProfileMessage('Save file download started.', false);
+      } catch (err) {
+        setProfileMessage(`Could not download the save. ${err.message}`, true);
+      }
+    });
+
+    const remove = saveCardButton('Delete', 'delete', 'save-card-danger');
+    remove.addEventListener('click', () => {
+      if (!saveDeleteArmed) {
+        saveDeleteArmed = true;
+        remove.textContent = 'Confirm delete';
+        remove.classList.add('is-armed');
+        setProfileMessage('Click again to delete the browser save.', false);
+        return;
+      }
+      try {
+        if (window.localStorage) window.localStorage.removeItem(SAVE_KEY);
+        browserSaveForRun = null;
+        refreshSaveMenu();
+        renderProfileSaves();
+        setProfileMessage('Browser save deleted.', false);
+      } catch (err) {
+        setProfileMessage(`Could not delete the save. ${err.message}`, true);
+      }
+    });
+
+    actions.appendChild(load);
+    actions.appendChild(download);
+    actions.appendChild(remove);
+    card.appendChild(info);
+    card.appendChild(actions);
+    host.appendChild(card);
+  }
+
+  function refreshProfile() {
+    if (!account) return;
+    if (el.profileName) el.profileName.textContent = account.username;
+    if (el.profileAvatar) el.profileAvatar.textContent = account.username.charAt(0).toUpperCase();
+    if (el.profileSince) {
+      const created = Date.parse(account.createdAt);
+      const since = Number.isFinite(created)
+        ? `Member since ${new Date(created).toLocaleDateString()}`
+        : 'Account';
+      el.profileSince.textContent = `${since} · ${account.cloud ? 'synced account' : 'this browser only'}`;
+    }
+    if (el.profileUsername) el.profileUsername.value = account.username;
+    cancelDeleteAccount();
+    setProfileMessage('', false);
+    renderProfileSaves();
+  }
+
+  function openProfile() {
+    if (!account || !el.profilePanel) return;
+    closeAccountPanel();
+    refreshProfile();
+    el.profilePanel.classList.remove('is-hidden');
+    if (el.profileDone && el.profileDone.focus) el.profileDone.focus({ preventScroll: true });
+  }
+
+  function closeProfile() {
+    if (!profileVisible()) return;
+    el.profilePanel.classList.add('is-hidden');
+    if (el.accountOpen && el.accountOpen.focus) el.accountOpen.focus({ preventScroll: true });
+  }
+
+  function showDeleteAccount() {
+    if (!account) return;
+    if (el.profileDeleteRow) el.profileDeleteRow.classList.remove('is-hidden');
+    if (el.profileDelete) el.profileDelete.classList.add('is-hidden');
+    setProfileMessage('Enter your password to delete this account. Your game save is kept.', false);
+    if (el.profileDeletePassword && el.profileDeletePassword.focus) {
+      el.profileDeletePassword.focus({ preventScroll: true });
+    }
+  }
+
+  function cancelDeleteAccount() {
+    if (el.profileDeleteRow) el.profileDeleteRow.classList.add('is-hidden');
+    if (el.profileDelete) el.profileDelete.classList.remove('is-hidden');
+    if (el.profileDeletePassword) el.profileDeletePassword.value = '';
+  }
+
+  async function confirmDeleteAccount() {
+    if (profileBusy) return;
+    const password = el.profileDeletePassword ? el.profileDeletePassword.value : '';
+    if (!password) {
+      setProfileMessage('Enter your password first.', true);
+      return;
+    }
+    setProfileBusy(true);
+    try {
+      if (cloudEnabled()) {
+        await cloudDelete(password);
+      } else {
+        const result = deleteAccount(password);
+        if (!result.ok) {
+          setProfileMessage(result.error, true);
+          return;
+        }
+      }
+      cancelDeleteAccount();
+      setProfileMessage('', false);
+    } catch (err) {
+      setProfileMessage(err.message, true);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function saveProfileName() {
+    if (profileBusy) return { ok: false, error: 'Still working on the last change.' };
+    const name = String(el.profileUsername ? el.profileUsername.value : '').trim();
+    if (!ACCOUNT_NAME_PATTERN.test(name)) {
+      setProfileMessage('Use 3–16 letters, numbers or underscores.', true);
+      return { ok: false, error: 'Use 3–16 letters, numbers or underscores.' };
+    }
+    if (cloudEnabled()) {
+      setProfileBusy(true);
+      try {
+        await cloudRename(name);
+        refreshProfile();
+        setProfileMessage('Username updated.', false);
+        return { ok: true };
+      } catch (err) {
+        setProfileMessage(err.message, true);
+        return { ok: false, error: err.message };
+      } finally {
+        setProfileBusy(false);
+      }
+    }
+    const result = renameAccount(name);
+    if (!result.ok) {
+      setProfileMessage(result.error, true);
+      return result;
+    }
+    refreshProfile();
+    setProfileMessage('Username updated.', false);
+    return result;
+  }
+
+  function closeHomeOverlays() {
+    closeHowto();
+    closeProfile();
+    closeAccountPanel();
+  }
+
   function startGame() {
     cancelSaveConfirmation(false);
     clearTouchMove();
@@ -7691,6 +8577,7 @@
     showToast('Take 6 Stone from Storage, craft at the Forge, then equip in Inventory.', 8);
     stage.classList.add('is-playing');
     el.menu.classList.add('is-hidden');
+    closeHomeOverlays();
     el.pause.classList.add('is-hidden');
     el.over.classList.add('is-hidden');
     el.hud.classList.remove('is-hidden');
@@ -8694,6 +9581,7 @@
     state.mode = 'paused';
     state.openStation = null;
     el.menu.classList.add('is-hidden');
+    closeHomeOverlays();
     el.over.classList.add('is-hidden');
     el.station.classList.add('is-hidden');
     el.inventoryMenu.classList.add('is-hidden');
@@ -8802,19 +9690,23 @@
     }
   }
 
+  function downloadSaveText(text) {
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'mining-simulator-save.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+  }
+
   function downloadSaveFile() {
     try {
       const text = createSaveText();
       prepareSaveText(text);
-      const blob = new Blob([text], { type: 'application/json' });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'mining-simulator-save.json';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+      downloadSaveText(text);
       setSaveStatus(el.pauseSaveStatus, 'Save file download started. Keep it as a backup.');
       return true;
     } catch (err) {
@@ -8903,6 +9795,22 @@
   }
 
   el.play.addEventListener('click', startGame);
+  bind(el.howtoOpen, 'click', openHowto);
+  bind(el.howtoClose, 'click', closeHowto);
+  bind(el.accountOpen, 'click', openAccountPanel);
+  bind(el.accountCancel, 'click', closeAccountPanel);
+  bind(el.accountForm, 'submit', submitAccountForm);
+  bind(el.accountTabSignin, 'click', () => { accountMode = 'signin'; applyAccountMode(); });
+  bind(el.accountTabCreate, 'click', () => { accountMode = 'create'; applyAccountMode(); });
+  bind(el.profileDone, 'click', closeProfile);
+  bind(el.profileSignout, 'click', signOutAccount);
+  bind(el.profileDelete, 'click', showDeleteAccount);
+  bind(el.profileDeleteConfirm, 'click', confirmDeleteAccount);
+  bind(el.profileDeleteCancel, 'click', cancelDeleteAccount);
+  bind(el.profileSaveName, 'click', saveProfileName);
+  bind(el.profileUsername, 'keydown', (e) => {
+    if (e.code === 'Enter') { e.preventDefault(); saveProfileName(); }
+  });
   el.continueSave.addEventListener('click', loadBrowserSave);
   el.importSaveMenu.addEventListener('click', chooseSaveFile);
   el.importSavePause.addEventListener('click', chooseSaveFile);
@@ -8942,6 +9850,10 @@
 
   function boot() {
     resize();
+    primeHomeArtwork();
+    restoreAccountSession();
+    refreshAccountUI();
+    refreshAccountCopy();
     buildBag();
     buildInventory();
     buildStorage();
@@ -9019,6 +9931,12 @@
     upgradeMercurySword,
     equipment, TOOL_MATERIALS, makeTool, maxToolUses,
     openInventory, closeInventory, switchBagPage, moveInventoryItem, selectInventorySlot, equipInventoryTool, unequipTool, discardSelectedItem,
+    createAccount, signIn, signOutAccount, deleteAccount, renameAccount, hashPassword,
+    openAccountPanel, openProfile, closeAccountPanel, closeProfile,
+    openHowto, closeHowto, cloudEnabled,
+    cloudSignUp, cloudSignIn, cloudRename, cloudDelete,
+    ACCOUNT_ITERATIONS,
+    get account() { return account; },
     selectMelterOre,
     loadSlot,
     emptySlot,

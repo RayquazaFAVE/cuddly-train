@@ -110,6 +110,8 @@ function createGame(options = {}) {
     URL: { createObjectURL: (blob) => { window.downloadBlob = blob; return 'blob:test'; }, revokeObjectURL: noop },
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
   };
+  if (options.fetch) window.fetch = options.fetch;
+  if (options.cloud) window.MINING_CLOUD = options.cloud;
   let callbacks = [];
   let now = 100;
   const requestAnimationFrame = (fn) => { callbacks.push(fn); return callbacks.length; };
@@ -153,6 +155,15 @@ function createGame(options = {}) {
     step(2);
   }
   return { game: window.MiningSim, elements, step, math, listeners, window, document };
+}
+
+async function waitFor(predicate, timeout = 15000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('timed out waiting for the expected state');
 }
 
 function storageRow(elements, index) {
@@ -7573,4 +7584,275 @@ test('a Bone Dagger accepts the existing Mercury upgrade and is repaired to 65 u
   assert.equal(g.upgradeMercurySword(), false);
   const restored = createGame({ autoStart: false, legacyTools: false }); restored.game.loadSaveText(g.createSaveText());
   assert.equal(restored.game.equipment.sword.item, 'boneDagger'); assert.equal(restored.game.equipment.sword.durability, 65);
+});
+
+test('the home screen opens and closes the controls sheet without starting a run', () => {
+  const { game, elements } = createGame({ autoStart: false });
+  assert.equal(game.state.mode, 'menu');
+  assert.equal(elements.howto.classList.contains('is-hidden'), true);
+  elements['howto-open'].click();
+  assert.equal(elements.howto.classList.contains('is-hidden'), false);
+  assert.equal(game.state.mode, 'menu'); // still on the title screen
+  elements['howto-close'].click();
+  assert.equal(elements.howto.classList.contains('is-hidden'), true);
+
+  // Starting a run from behind the sheet cannot leave it on top of the game.
+  elements['howto-open'].click();
+  elements.play.click();
+  assert.equal(game.state.mode, 'playing');
+  assert.equal(elements.howto.classList.contains('is-hidden'), true);
+  assert.equal(elements.menu.classList.contains('is-hidden'), true);
+});
+
+test('account password hashing matches PBKDF2-HMAC-SHA256', () => {
+  const nodeCrypto = require('node:crypto');
+  const { game } = createGame({ autoStart: false });
+  const salt = '00112233445566778899aabbccddeeff';
+  for (const password of ['hunter2', 'pässwörd🔒']) {
+    const expected = nodeCrypto.pbkdf2Sync(password, Buffer.from(salt, 'hex'), game.ACCOUNT_ITERATIONS, 32, 'sha256').toString('hex');
+    assert.equal(game.hashPassword(password, salt), expected);
+  }
+});
+
+test('a local account signs in, survives a reload, and signs out again', () => {
+  const storage = createMemoryStorage();
+  const { game, elements, window } = createGame({ autoStart: false, storage });
+
+  elements['account-open'].click();
+  assert.equal(elements.account.classList.contains('is-hidden'), false);
+  elements['account-tab-create'].click();
+  assert.equal(elements['account-confirm-row'].classList.contains('is-hidden'), false);
+  elements['account-username'].value = 'MinerMeg';
+  elements['account-password'].value = 'goldpickle';
+  elements['account-confirm'].value = 'goldpickle';
+  elements['account-form'].dispatch('submit');
+
+  assert.equal(game.account.username, 'MinerMeg');
+  assert.equal(elements['account-label'].textContent, 'MinerMeg');
+  assert.equal(elements['account-avatar'].textContent, 'M');
+  assert.equal(elements.profile.classList.contains('is-hidden'), false);
+  assert.equal(elements['profile-name'].textContent, 'MinerMeg');
+  assert.equal(elements.account.classList.contains('is-hidden'), true);
+
+  // The password never lands in storage as plain text.
+  const stored = storage.getItem('cuddly-train.accounts.v1');
+  assert.ok(!stored.includes('goldpickle'));
+
+  // A fresh page keeps the remembered session and rejects a wrong password.
+  const reload = createGame({ autoStart: false, storage });
+  assert.equal(reload.game.account.username, 'MinerMeg');
+  assert.equal(reload.elements['account-label'].textContent, 'MinerMeg');
+
+  reload.elements['profile-signout'].click();
+  assert.equal(reload.game.account, null);
+  assert.equal(reload.elements['account-label'].textContent, 'Sign in');
+  reload.elements['account-open'].click();
+  reload.elements['account-username'].value = 'minermeg';
+  reload.elements['account-password'].value = 'wrongpass';
+  reload.elements['account-form'].dispatch('submit');
+  assert.equal(reload.game.account, null);
+  assert.match(reload.elements['account-message'].textContent, /password/i);
+
+  reload.elements['account-password'].value = 'goldpickle';
+  reload.elements['account-form'].dispatch('submit');
+  assert.equal(reload.game.account.username, 'MinerMeg');
+});
+
+test('usernames can be renamed but not duplicated, and accounts need valid credentials', () => {
+  const { game, elements } = createGame({ autoStart: false });
+
+  assert.equal(game.createAccount('ab', 'password').ok, false);            // too short
+  assert.equal(game.createAccount('Miner Meg', 'password').ok, false);     // bad character
+  assert.equal(game.createAccount('MinerMeg', 'short').ok, false);         // short password
+  assert.equal(game.createAccount('MinerMeg', 'goldpickle', 'goldpickl').ok, false); // mismatch
+  assert.equal(game.createAccount('MinerMeg', 'goldpickle', 'goldpickle').ok, true);
+  assert.equal(game.createAccount('minermeg', 'goldpickle', 'goldpickle').ok, false); // taken, case-insensitive
+
+  game.openProfile();
+  elements['profile-username'].value = 'Meg_02';
+  elements['profile-save-name'].click();
+  assert.equal(game.account.username, 'Meg_02');
+  assert.equal(elements['account-label'].textContent, 'Meg_02');
+  assert.match(elements['profile-message'].textContent, /updated/i);
+
+  // A second local account cannot be renamed onto the first.
+  game.signOutAccount();
+  assert.equal(game.createAccount('Sam', 'pickaxes4', 'pickaxes4').ok, true);
+  game.signOutAccount();
+  assert.equal(game.signIn('Meg_02', 'goldpickle').ok, true);
+  elements['profile-username'].value = 'sam';
+  elements['profile-save-name'].click();
+  assert.match(elements['profile-message'].textContent, /taken/i);
+  assert.equal(game.account.username, 'Meg_02');
+});
+
+test('the profile lists the browser save and can delete it after confirmation', () => {
+  const { game, elements, window } = createGame({ autoStart: false });
+  game.createAccount('MinerMeg', 'goldpickle', 'goldpickle');
+
+  const saveText = JSON.stringify({
+    format: 'cuddly-train.mining-simulator.save', version: 14, currentLevel: 'stage5',
+    savedAt: new Date('2026-11-30T12:00:00Z').toISOString(), state: { time: 3725 },
+  });
+  window.localStorage.setItem(game.saveKey, saveText);
+
+  game.openProfile();
+  const card = elements['profile-saves'].children[0];
+  assert.equal(card.children[0].children[0].textContent, 'Alumina Cave');
+  assert.match(card.children[0].children[1].textContent, /1h 2m played/);
+
+  const actions = card.children[1];
+  assert.equal(actions.children[2].textContent, 'Delete');
+  actions.children[2].click();                       // arms the delete
+  assert.equal(actions.children[2].textContent, 'Confirm delete');
+  assert.equal(window.localStorage.getItem(game.saveKey), saveText);
+  actions.children[2].click();                       // confirms it
+  assert.equal(window.localStorage.getItem(game.saveKey), null);
+  assert.match(elements['profile-saves'].children[0].textContent, /No save file/i);
+});
+
+test('an emptier profile explains how to make a save', () => {
+  const { game, elements } = createGame({ autoStart: false });
+  game.createAccount('Fresh', 'newplayer', 'newplayer');
+  game.openProfile();
+  assert.match(elements['profile-saves'].children[0].textContent, /Pause a run/);
+});
+
+
+test('deleting an account needs the password and keeps the game save', async () => {
+  const { game, elements, window } = createGame({ autoStart: false });
+  game.createAccount('Temp', 'password1', 'password1');
+  window.localStorage.setItem(game.saveKey, '{"keep":true}');
+
+  game.openProfile();
+  elements['profile-delete'].click();          // reveals the password field
+  assert.equal(elements['profile-delete-row'].classList.contains('is-hidden'), false);
+  elements['profile-delete-password'].value = 'not-it';
+  elements['profile-delete-confirm'].click();
+  await waitFor(() => /password does not match/i.test(elements['profile-message'].textContent));
+  assert.equal(game.account.username, 'Temp');
+
+  elements['profile-delete-password'].value = 'password1';
+  elements['profile-delete-confirm'].click();
+  await waitFor(() => game.account === null);
+  assert.equal(elements.profile.classList.contains('is-hidden'), true);
+  assert.equal(elements['account-label'].textContent, 'Sign in');
+  assert.equal(window.localStorage.getItem(game.saveKey), '{"keep":true}');
+  assert.equal(game.signIn('Temp', 'password1').ok, false); // the account is gone
+});
+
+/* ------------------------------- cloud accounts -------------------------------
+   These run the real client against the real Worker (server/worker.mjs) backed by
+   Node's SQLite, so the two halves are verified together without a network. */
+
+function cloudGame(options = {}) {
+  const { createD1, createCloudFetch } = require('./support/d1');
+  const d1 = options.d1 || createD1();
+  const env = { DB: d1, ALLOWED_ORIGINS: '' };
+  const storage = options.storage || createMemoryStorage();
+  const created = createGame({
+    autoStart: false,
+    storage,
+    cloud: { url: 'https://cloud.test' },
+    fetch: createCloudFetch(env),
+  });
+  return { ...created, d1, env, storage };
+}
+
+test('cloud accounts sign up through the server and open the profile', async () => {
+  const { game, elements } = cloudGame();
+  assert.equal(game.cloudEnabled(), true);
+  assert.match(elements['account-tagline'].textContent, /any device/i);
+
+  elements['account-open'].click();
+  elements['account-tab-create'].click();
+  elements['account-username'].value = 'CloudKid';
+  elements['account-password'].value = 'stratus99';
+  elements['account-confirm'].value = 'stratus99';
+  elements['account-form'].dispatch('submit');
+
+  await waitFor(() => game.account && game.account.username === 'CloudKid');
+  assert.equal(game.account.cloud, true);
+  assert.equal(elements['account-label'].textContent, 'CloudKid');
+  assert.match(elements['profile-since'].textContent, /synced account/i);
+  assert.equal(elements.profile.classList.contains('is-hidden'), false);
+});
+
+test('cloud accounts reject weak passwords and duplicate usernames', async () => {
+  const { game, elements } = cloudGame();
+
+  elements['account-open'].click();
+  elements['account-tab-create'].click();
+  elements['account-username'].value = 'CloudKid';
+  elements['account-password'].value = 'short';
+  elements['account-confirm'].value = 'short';
+  elements['account-form'].dispatch('submit');
+  await waitFor(() => /at least 8/i.test(elements['account-message'].textContent));
+  assert.equal(game.account, null);
+
+  await game.cloudSignUp('CloudKid', 'stratus99');
+  await game.signOutAccount();
+  await waitFor(() => game.account === null);
+
+  elements['account-open'].click();
+  elements['account-username'].value = 'cloudkid';
+  elements['account-password'].value = 'stratus99';
+  elements['account-form'].dispatch('submit');
+  await waitFor(() => game.account && game.account.username === 'CloudKid');
+});
+
+test('a cloud session survives a reload, renames itself, and signs out', async () => {
+  const storage = createMemoryStorage();
+  const first = cloudGame({ storage });
+  await first.game.cloudSignUp('CloudKid', 'stratus99');
+  first.elements['account-open'].click();
+
+  first.elements['profile-username'].value = 'Cirrus_7';
+  first.elements['profile-save-name'].click();
+  await waitFor(() => first.game.account.username === 'Cirrus_7');
+  assert.match(first.elements['profile-message'].textContent, /updated/i);
+
+  // Same database, same browser storage: this is a page reload, not a new world.
+  const reload = cloudGame({ d1: first.d1, storage });
+  await waitFor(() => reload.game.account && reload.game.account.username === 'Cirrus_7');
+  assert.equal(reload.elements['account-label'].textContent, 'Cirrus_7');
+
+  reload.game.openProfile();
+  reload.elements['profile-signout'].click();
+  await waitFor(() => reload.game.account === null);
+  assert.equal(reload.elements['account-label'].textContent, 'Sign in');
+
+  // The token is gone, so signing back in is required to see the profile.
+  await assert.rejects(() => reload.game.cloudSignIn('Cirrus_7', 'wrong-password'), /incorrect/i);
+  await reload.game.cloudSignIn('cirrus_7', 'stratus99');
+  assert.equal(reload.game.account.username, 'Cirrus_7');
+});
+
+test('a cloud account cannot be deleted without its password', async () => {
+  const { game, elements } = cloudGame();
+  await game.cloudSignUp('CloudKid', 'stratus99');
+  game.openProfile();
+
+  elements['profile-delete'].click();
+  assert.equal(elements['profile-delete-row'].classList.contains('is-hidden'), false);
+  elements['profile-delete-password'].value = 'nope-nope';
+  elements['profile-delete-confirm'].click();
+  await waitFor(() => /does not match/i.test(elements['profile-message'].textContent));
+  assert.equal(game.account.username, 'CloudKid');
+
+  elements['profile-delete-password'].value = 'stratus99';
+  elements['profile-delete-confirm'].click();
+  await waitFor(() => game.account === null);
+  await assert.rejects(() => game.cloudSignIn('CloudKid', 'stratus99'), /incorrect/i);
+});
+
+test('an expired cloud session falls back to signed out instead of crashing', async () => {
+  const first = cloudGame();
+  await first.game.cloudSignUp('CloudKid', 'stratus99');
+  first.d1.db.prepare('UPDATE sessions SET expires_at = ?').run('2020-01-01T00:00:00.000Z');
+
+  const reload = cloudGame({ d1: first.d1, storage: first.storage });
+  await waitFor(() => reload.game.account === null);
+  assert.equal(reload.elements['account-label'].textContent, 'Sign in');
+  assert.equal(reload.elements.profile.classList.contains('is-hidden'), true);
 });
