@@ -69,6 +69,7 @@
   const BASALT = 25;
   const OBSIDIAN = 26;
   const BONE = 27;
+  const NICKEL = 28;
 
   // hits = pickaxe hits needed with the T1 pickaxe; null means indestructible
   const TILES = {
@@ -98,6 +99,7 @@
     [BASALT]: { solid: true, hits: 1, drop: 'basalt', base: '#39404a' },
     [OBSIDIAN]: { solid: true, hits: 10, hitsByTier: [10, 8, 6], drop: 'obsidian', base: '#312d39' },
     [BONE]: { solid: true, hits: 3, hitsByTier: [3, 2, 1], drop: 'bone', base: '#554b45' },
+    [NICKEL]: { solid: true, hits: 6, hitsByTier: [6, 5, 4], drop: 'nickel', base: '#4f5458' },
     [STAIRS_DOWN]: { solid: false },
     [STAIRS_UP]: { solid: false },
   };
@@ -142,6 +144,7 @@
     basalt: { name: 'Basalt', color: '#7d8791' },
     obsidian: { name: 'Obsidian', color: '#8e7a9a' },
     bone: { name: 'Bone', color: '#e6d8bc' },
+    nickel: { name: 'Nickel', color: '#b4babf' },
     liquidSilver: { name: 'Liquid Silver', color: '#e1e8ee', isIngot: true },
     liquidTitanium: { name: 'Liquid Titanium', color: '#b8dde2', isIngot: true },
   };
@@ -227,6 +230,7 @@
     { id: 'stage12', number: '12', name: 'Ancient Temple' },
     { id: 'stage13', number: '13', name: 'Ancient Mine' },
     { id: 'stage14', number: '14', name: 'Steaming Stones' },
+    { id: 'stage15', number: '15', name: 'Journey to the Core' },
   ];
 
   /* -------------------------------------------------------------- balance */
@@ -294,6 +298,8 @@
     golemRadius: 21,
     golemMoveLimit: 10 * TS,
     ancientGolemHp: 490, ancientGolemMoveLimit: 20 * TS,
+    // Magma Golem: sixteen Titanium Sword hits (35 each). It rests after 30 tiles.
+    magmaGolemHp: 540, magmaGolemMoveLimit: 30 * TS,
     golemDisabledTime: 3,
     maxGolems: 5,
     golemSpawnEvery: 4.8,
@@ -1531,6 +1537,46 @@
         lv.decor.push({ kind: 'steam', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
       }
     }
+    // The way down is a covered stair in the wall beside the far chamber:
+    // mine the cover from the floor to reveal it, like the other exits.
+    let exit = null;
+    for (let tx = 66; tx < lv.w - 1 && !exit; tx++) {
+      if (isSolidInLevel(lv, tx, 46) && lv.tiles[idx(lv, tx - 1, 46)] === FLOOR) exit = { tx, ty: 46 };
+    }
+    if (!exit) throw new Error('Steaming Stones has no exit wall');
+    lv.stairsDown = exit; lv.downTarget = 'stage15';
+    lv.tiles[idx(lv, exit.tx, exit.ty)] = STAIRS_DOWN;
+    return captureOriginalTiles(lv);
+  }
+
+  function buildStage15() {
+    const lv = makeLevel('stage15', 'Journey to the Core', 82, 58, false);
+    // Hot red rock with glowing fissures. Wide chambers, a long spine of
+    // passages, and side galleries where the Magma Golems roam.
+    const chambers = [
+      { x: 8, y: 10, rx: 7, ry: 6 }, { x: 24, y: 9, rx: 8, ry: 6 },
+      { x: 41, y: 12, rx: 7, ry: 7 }, { x: 58, y: 9, rx: 7, ry: 6 },
+      { x: 73, y: 12, rx: 6, ry: 7 }, { x: 66, y: 29, rx: 8, ry: 7 },
+      { x: 45, y: 31, rx: 8, ry: 7 }, { x: 25, y: 32, rx: 9, ry: 7 },
+      { x: 9, y: 33, rx: 7, ry: 7 }, { x: 12, y: 47, rx: 7, ry: 6 },
+      { x: 35, y: 47, rx: 9, ry: 6 }, { x: 59, y: 47, rx: 9, ry: 6 },
+      { x: 75, y: 46, rx: 5, ry: 5 },
+    ];
+    carveCaverns(lv, chambers, [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7],
+      [7, 8], [8, 9], [9, 10], [10, 11], [11, 12], [0, 8], [3, 5], [6, 11], [2, 6], [4, 12]]);
+    lv.stairsUp = { tx: 7, ty: 10 }; lv.upTarget = 'stage14';
+    lv.tiles[idx(lv, 7, 10)] = STAIRS_UP;
+    lv.spawn = { x: 7.5 * TS, y: 11.6 * TS };
+    seedOre(lv, 7, 10);
+    // Glowing fissures along the floor, spread across every chamber.
+    const cracks = [[12, 8], [18, 12], [30, 7], [36, 13], [46, 9], [52, 14], [63, 8], [70, 15],
+      [77, 15], [17, 28], [29, 26], [40, 27], [52, 28], [70, 27], [13, 40], [22, 42], [41, 42],
+      [50, 41], [66, 44], [77, 44], [33, 52], [62, 52]];
+    cracks.forEach(([tx, ty], i) => {
+      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) {
+        lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase: i * 0.7 });
+      }
+    });
     return captureOriginalTiles(lv);
   }
 
@@ -1683,7 +1729,12 @@
 
         const away = Math.hypot(tx - spawnTx, ty - spawnTy);
         const r = Math.random();
-        if (lv.id === 'stage14') {
+        if (lv.id === 'stage15') {
+          if (r < 0.3) lv.tiles[i] = NICKEL;
+          else if (r < 0.5) lv.tiles[i] = OBSIDIAN;
+          else if (r < 0.7) lv.tiles[i] = BASALT;
+          else lv.tiles[i] = BONE;
+        } else if (lv.id === 'stage14') {
           if (r < 0.27) lv.tiles[i] = BASALT;
           else if (r < 0.48) lv.tiles[i] = GOLD;
           else if (r < 0.75) lv.tiles[i] = OBSIDIAN;
@@ -1770,6 +1821,7 @@
       stage12: [GOLD, TITANIUM, MOSSY_STONE, DIAMOND],
       stage13: [GOLD, DIAMOND, MOSSY_STONE, IRON, BASALT],
       stage14: [BASALT, GOLD, OBSIDIAN, BONE],
+      stage15: [BASALT, OBSIDIAN, NICKEL, BONE],
       special: [STONE, TITANIUM, IRIDIUM, QUARTZ, MERCURY],
     };
     if (guaranteedOres[lv.id]) {
@@ -3203,6 +3255,9 @@
       spawnPickup('diamond', 2, golem.x - 8, golem.y, { startOnGround: true, source: 'golem' });
       spawnPickup('stone', 5, golem.x + 8, golem.y, { startOnGround: true, source: 'golem' });
       showToast('The shrine guardian will return.');
+    } else if (golem.magma) {
+      spawnPickup('nickel', randInt(2, 4), golem.x, golem.y, { startOnGround: true, source: 'golem' });
+      spawnPickup('stone', 2, golem.x - 6, golem.y, { startOnGround: true, source: 'golem' });
     } else if (golem.mercury) {
       spawnPickup('mercury', randInt(2, 4), golem.x, golem.y, { startOnGround: true, source: 'golem' });
     } else {
@@ -3752,19 +3807,20 @@
 
   /* ---------------------------------------------------------------- Golems */
 
-  function makeGolem(x, y, mercury = false, armour = tierDamage(), shrine = false, ancient = false) {
+  function makeGolem(x, y, mercury = false, armour = tierDamage(), shrine = false, ancient = false, magma = false) {
     // Ancient Golems have a fixed fourteen T4-hit health pool. The shrine
     // guardian instead triples an ordinary Golem's spawn-time armour too.
-    const hp = ancient ? BALANCE.ancientGolemHp :
+    // Magma Golems have a fixed health pool and no armour.
+    const hp = magma ? BALANCE.magmaGolemHp : ancient ? BALANCE.ancientGolemHp :
       ((mercury ? BALANCE.mercuryGolemHp : BALANCE.golemHp) + armour * 2) *
       (shrine ? BALANCE.shrineGolemMultiplier : 1);
     return {
-      ...freshEnemyPoison(), kind: 'golem', mercury: !!mercury, shrine: !!shrine, ancient: !!ancient, x, y,
+      ...freshEnemyPoison(), kind: 'golem', mercury: !!mercury, shrine: !!shrine, ancient: !!ancient, magma: !!magma, x, y,
       r: shrine ? BALANCE.shrineGolemRadius : BALANCE.golemRadius,
       hp, maxHp: hp,
       dmg: mercury ? BALANCE.mercuryGolemDamage : BALANCE.golemDamage,
       speed: mercury ? BALANCE.mercuryGolemSpeed : BALANCE.golemSpeed,
-      moveLimit: ancient ? BALANCE.ancientGolemMoveLimit : BALANCE.golemMoveLimit,
+      moveLimit: magma ? BALANCE.magmaGolemMoveLimit : ancient ? BALANCE.ancientGolemMoveLimit : BALANCE.golemMoveLimit,
       detect: BALANCE.golemDetect, dead: false, flash: 0,
       attackCd: 0, knockX: 0, knockY: 0,
       facing: 0, walk: 0, chasing: false, moved: 0, disabled: 0,
@@ -3775,7 +3831,7 @@
   }
 
   function spawnGolemAwayFromPlayer() {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'special'].includes(level.id)) return null;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'special'].includes(level.id)) return null;
     const p = playerTile();
     for (let attempt = 0; attempt < 90; attempt++) {
       const tx = randInt(1, level.w - 2), ty = randInt(1, level.h - 2);
@@ -3784,16 +3840,16 @@
       if (Math.hypot(tx - p.tx, ty - p.ty) < 7) continue;
       const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
       if (collidesAt(x, y, BALANCE.golemRadius)) continue;
-      const golem = makeGolem(x, y, level.id === 'special', tierDamage(), false, level.id === 'stage13');
+      const golem = makeGolem(x, y, level.id === 'special', tierDamage(), false, level.id === 'stage13', level.id === 'stage15');
       golems.push(golem);
-      burst(x, y, 9, golem.mercury ? ['#8cb7bb', '#daf6ed', '#73c8d1'] : ['#766d63', '#b5a696', '#d4b290'], 65, 0.4, 0.08);
+      burst(x, y, 9, golem.magma ? ['#7a2e22', '#ff8a3d', '#ffd08a'] : golem.mercury ? ['#8cb7bb', '#daf6ed', '#73c8d1'] : ['#766d63', '#b5a696', '#d4b290'], 65, 0.4, 0.08);
       return golem;
     }
     return null;
   }
 
   function updateGolems(dt) {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'special'].includes(level.id)) return;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'special'].includes(level.id)) return;
     if (golems.filter((golem) => !golem.dead && !golem.shrine).length < BALANCE.maxGolems) {
       level.golemTimer -= dt;
       if (level.golemTimer <= 0) {
@@ -4174,7 +4230,7 @@
   }
 
   function spawnInfectedSkeletonAwayFromPlayer() {
-    if (level.id === 'stage13') {
+    if (level.id === 'stage13' || level.id === 'stage15') {
       const p = playerTile();
       for (let attempt = 0; attempt < 90; attempt++) {
         const tx = randInt(1, level.w - 2), ty = randInt(1, level.h - 2);
@@ -4240,7 +4296,7 @@
   }
 
   function updateInfectedSkeletons(dt) {
-    if (!['stage9', 'stage13'].includes(level.id)) return;
+    if (!['stage9', 'stage13', 'stage15'].includes(level.id)) return;
     if (infectedSkeletons.filter((s) => !s.dead).length < BALANCE.maxInfectedSkeletons) {
       level.infectedSkeletonTimer -= dt;
       if (level.infectedSkeletonTimer <= 0) {
@@ -5111,6 +5167,7 @@
       stage12: { kicker: 'Stage 12', subtitle: 'This ancient place is strangely deep beneath the surface' },
       stage13: { kicker: 'Stage 13', subtitle: 'The ancient people appeared to be miners, but something stopped them' },
       stage14: { kicker: 'Stage 14', subtitle: 'The walls here are warmed by an unseen source' },
+      stage15: { kicker: 'Stage 15', subtitle: 'The Core is within reach' },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -5238,6 +5295,7 @@
     if (id === 'stage12' && !levels.stage12) levels.stage12 = buildStage12();
     if (id === 'stage13' && !levels.stage13) levels.stage13 = buildStage13();
     if (id === 'stage14' && !levels.stage14) levels.stage14 = buildStage14();
+    if (id === 'stage15' && !levels.stage15) levels.stage15 = buildStage15();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -5696,7 +5754,7 @@
       stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
       stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
       stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-      stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones' }[target];
+      stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core' }[target];
     if (!name) return;
     ctx.save();
     ctx.textAlign = 'center';
@@ -5719,7 +5777,8 @@
       ctx.fillStyle = 'rgba(255, 210, 150, 0.045)';
       ctx.fillRect(x + 3, y + 4 + (h * 12) % 14, 6, 2);
     } else {
-      ctx.fillStyle = level.id === 'stage14' ? (h > 0.5 ? '#413936' : '#37312f')
+      ctx.fillStyle = level.id === 'stage15' ? (h > 0.5 ? '#4a2a27' : '#3d2321')
+        : level.id === 'stage14' ? (h > 0.5 ? '#413936' : '#37312f')
         : level.id === 'stage13' ? (h > 0.5 ? '#3b3b30' : '#30342a')
         : level.id === 'stage12' && tx >= 40 ? (h > 0.5 ? '#4a4438' : '#403d34')
         : level.id === 'stage12' ? (h > 0.5 ? '#303832' : '#29312d')
@@ -5885,8 +5944,8 @@
         ctx.arc(nx - r * 0.35, ny - r * 0.38, r * 0.28, 0, TAU);
         ctx.fill();
       }
-    } else if ([COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, BLACK_AMETHYST, AMETHYST, DIAMOND, OBSIDIAN].includes(t)) {
-      const palette = t === OBSIDIAN ? ['#211923', '#786383', '#c9b5ce']
+    } else if ([COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, BLACK_AMETHYST, AMETHYST, DIAMOND, OBSIDIAN, NICKEL].includes(t)) {
+      const palette = t === NICKEL ? ['#3f4448', '#b7bcc0', '#f2f5f7'] : t === OBSIDIAN ? ['#211923', '#786383', '#c9b5ce']
         : t === DIAMOND ? ['#38626e', '#a4e9f1', '#ffffff']
         : t === AMETHYST ? ['#593384', '#bd82ec', '#f7ddff']
         : t === BLACK_AMETHYST ? ['#241235', '#78469c', '#d6b2f4']
@@ -6389,6 +6448,16 @@
           ctx.fillStyle = 'rgba(81, 158, 90, 0.65)';
           ctx.beginPath(); ctx.ellipse(x, y + 10, 15, 4, 0, 0, TAU); ctx.fill();
         }
+      } else if (d.kind === 'magmaCrack') {
+        // A glowing fissure that breathes in and out.
+        const pulse = 0.5 + 0.5 * Math.sin(state.time * 2.2 + (d.phase || 0));
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(255, 110, 40, ${(0.3 + 0.5 * pulse).toFixed(3)})`; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(x - 12, y - 6); ctx.lineTo(x - 3, y - 1); ctx.lineTo(x + 2, y - 7); ctx.lineTo(x + 11, y + 2); ctx.lineTo(x + 6, y + 8); ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 220, 150, ${(0.2 + 0.4 * pulse).toFixed(3)})`; ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
       } else if (d.kind === 'steam') {
         ctx.save();
         ctx.fillStyle = 'rgba(22, 15, 16, 0.45)';
@@ -6815,13 +6884,13 @@
       ctx.rotate(golem.facing + Math.PI / 2); ctx.scale(scale, scale);
       const stride = disabled ? 0 : Math.sin(golem.walk) * 2;
       // Arms and feet are separate rounded boulders around a wide torso.
-      ctx.fillStyle = golem.ancient ? '#3a4d37' : golem.mercury ? '#405c63' : '#514c49';
+      ctx.fillStyle = golem.ancient ? '#3a4d37' : golem.magma ? '#4a1f1b' : golem.mercury ? '#405c63' : '#514c49';
       ctx.beginPath(); ctx.ellipse(-13, 16 + stride, 9, 8, -0.2, 0, TAU); ctx.fill();
       ctx.beginPath(); ctx.ellipse(13, 16 - stride, 9, 8, 0.2, 0, TAU); ctx.fill();
-      ctx.fillStyle = golem.ancient ? (disabled ? '#7b8870' : '#70856a') : golem.mercury ? (disabled ? '#78949a' : '#82afb5') : disabled ? '#777e7e' : '#86776a';
+      ctx.fillStyle = golem.ancient ? (disabled ? '#7b8870' : '#70856a') : golem.magma ? (disabled ? '#6a3a33' : '#7d3b30') : golem.mercury ? (disabled ? '#78949a' : '#82afb5') : disabled ? '#777e7e' : '#86776a';
       ctx.beginPath(); ctx.ellipse(-20, 1 + stride, 9, 14, -0.2, 0, TAU); ctx.fill();
       ctx.beginPath(); ctx.ellipse(20, 1 - stride, 9, 14, 0.2, 0, TAU); ctx.fill();
-      ctx.fillStyle = golem.flash > 0 ? (golem.mercury ? '#f2ffff' : '#e4d9ca') : golem.ancient ? (disabled ? '#9ca992' : '#a0ae91') : golem.mercury ? (disabled ? '#a7bdc1' : '#b6d9db') : disabled ? '#929b9a' : '#aa9987';
+      ctx.fillStyle = golem.flash > 0 ? (golem.magma ? '#ffc08a' : golem.mercury ? '#f2ffff' : '#e4d9ca') : golem.ancient ? (disabled ? '#9ca992' : '#a0ae91') : golem.magma ? (disabled ? '#8b4a3c' : '#9c4f3f') : golem.mercury ? (disabled ? '#a7bdc1' : '#b6d9db') : disabled ? '#929b9a' : '#aa9987';
       ctx.beginPath();
       ctx.moveTo(-17, -13); ctx.lineTo(-11, -20); ctx.lineTo(12, -20);
       ctx.lineTo(18, -11); ctx.lineTo(16, 13); ctx.lineTo(9, 19);
@@ -6837,19 +6906,25 @@
         ctx.beginPath(); ctx.moveTo(-13, -15); ctx.quadraticCurveTo(-9, -7, -14, 3); ctx.stroke();
         ctx.fillStyle = '#e2c979'; ctx.fillRect(-2, 3, 4, 2); ctx.fillRect(-1, 5, 2, 5);
       }
+      if (golem.magma) {
+        // Glowing cracks: brighter while it is active, dim while it rests.
+        ctx.strokeStyle = disabled ? 'rgba(255, 120, 60, 0.35)' : 'rgba(255, 140, 60, 0.9)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-10, -4); ctx.lineTo(-3, 2); ctx.lineTo(-6, 9);
+        ctx.moveTo(8, -6); ctx.lineTo(4, 1); ctx.lineTo(10, 6); ctx.stroke();
+      }
       if (golem.mercury) {
         ctx.strokeStyle = 'rgba(247,255,255,0.65)'; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(-13, 7); ctx.quadraticCurveTo(0, 3, 13, 7); ctx.stroke();
       }
-      ctx.fillStyle = golem.ancient ? '#50634a' : golem.mercury ? '#5e878e' : '#615b56';
+      ctx.fillStyle = golem.ancient ? '#50634a' : golem.magma ? '#5c2420' : golem.mercury ? '#5e878e' : '#615b56';
       ctx.beginPath(); ctx.ellipse(0, -13, 12, 9, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = disabled ? '#bac9c9' : golem.mercury ? '#a5f4fa' : '#ffbf79';
+      ctx.fillStyle = disabled ? '#bac9c9' : golem.magma ? '#ffb347' : golem.mercury ? '#a5f4fa' : '#ffbf79';
       ctx.fillRect(-8, -15, 5, 2.5); ctx.fillRect(3, -15, 5, 2.5);
       ctx.restore();
       if (golem.hp < golem.maxHp) {
         const width = 42 * scale, pct = clamp(golem.hp / golem.maxHp, 0, 1), barY = y - 36 * scale;
         ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.fillRect(x - width / 2, barY, width, 4);
-        ctx.fillStyle = golem.shrine ? '#9bd9cb' : golem.mercury ? '#9bdfe4' : '#df9b6e';
+        ctx.fillStyle = golem.shrine ? '#9bd9cb' : golem.magma ? '#ff8a4c' : golem.mercury ? '#9bdfe4' : '#df9b6e';
         ctx.fillRect(x - width / 2, barY, width * pct, 4);
       }
       if (Math.hypot(player.x - golem.x, player.y - golem.y) < 150 || disabled) {
@@ -6857,7 +6932,7 @@
         ctx.font = '800 10px ui-rounded, system-ui, sans-serif';
         ctx.shadowColor = '#000'; ctx.shadowBlur = 5;
         ctx.fillStyle = disabled ? '#c9ecf6' : golem.mercury ? '#cbf6f4' : '#ead0b4';
-        const name = golem.ancient ? 'Ancient Golem' : golem.shrine ? 'Shrine Golem' : golem.mercury ? 'Mercury Golem' : 'Golem';
+        const name = golem.ancient ? 'Ancient Golem' : golem.shrine ? 'Shrine Golem' : golem.magma ? 'Magma Golem' : golem.mercury ? 'Mercury Golem' : 'Golem';
         ctx.fillText(disabled ? `${name} · disabled` : name, x, y - (golem.hp < golem.maxHp ? 42 : 34) * scale);
         ctx.restore();
       }
@@ -7335,6 +7410,7 @@
       : level.id === 'stage12' ? 'rgba(7, 10, 8, 0.78)'
       : level.id === 'stage13' ? 'rgba(8, 11, 6, 0.82)'
       : level.id === 'stage14' ? 'rgba(15, 8, 8, 0.78)'
+      : level.id === 'stage15' ? 'rgba(30, 6, 5, 0.8)'
       : level.id === 'stage6' ? 'rgba(3, 12, 10, 0.7)'
       : level.id === 'special' ? 'rgba(3, 9, 13, 0.76)'
       : 'rgba(3, 5, 10, 0.88)';
@@ -8535,6 +8611,7 @@
     levels.stage12 = null;
     levels.stage13 = null;
     levels.stage14 = null;
+    levels.stage15 = null;
     levels.special = null;
 
     for (let i = 0; i < inventory.length; i++) inventory[i] = null;
@@ -8718,8 +8795,8 @@
   // One deliberate browser save, plus portable JSON files. A new run never
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
-  const SAVE_VERSION = 14;
-  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, SAVE_VERSION];
+  const SAVE_VERSION = 15;
+  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
   const LEGACY_NEW_ITEMS = new Set(['cobalt', 'quartz', 'iridium', 'titanium', 'mercury', 'axolotl']);
@@ -8738,14 +8815,14 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
     stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', special: 'your current location',
+    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', special: 'your current location',
   };
   const WARDEN_SAVE_FIELDS = ['x', 'y', 'hp', 'flash', 'phase', 'action', 'timer', 'attackIndex',
     'angle', 'originX', 'originY', 'travel', 'hit', 'spikeCooldown', 'swordX', 'swordY', 'swordReturning',
@@ -8810,6 +8887,7 @@
     }
     if (kind === 'spider') { saved.crabock = enemy.crabock; saved.venom = enemy.venom; }
     if (kind === 'golem') { saved.mercury = enemy.mercury; saved.shrine = enemy.shrine; saved.ancient = enemy.ancient; saved.maxHp = enemy.maxHp; }
+    if (kind === 'golem' && enemy.magma) saved.magma = true;
     if (kind === 'graveDigger') { saved.graveIndex = enemy.graveIndex; saved.provoked = enemy.provoked; }
     if (kind === 'infectedSkeleton') { saved.graveIndex = enemy.graveIndex; saved.hidden = enemy.hidden; saved.normal = enemy.kind === 'skeleton'; }
     if (kind === 'mole') { saved.lastTile = enemy.lastTile; saved.inWall = enemy.inWall; }
@@ -8964,7 +9042,7 @@
     } else if (kind === 'infectedSkeleton') {
       const normal = version >= 8 ? saveBoolean(raw.normal) : false;
       if (normal) {
-        if (lv.id !== 'stage13' || raw.graveIndex !== -1 || raw.hidden !== false) saveError();
+        if (!['stage13', 'stage15'].includes(lv.id) || raw.graveIndex !== -1 || raw.hidden !== false) saveError();
         enemy = makeInfectedSkeleton(x, y, -1, true);
       } else {
         if (lv.id !== 'stage9' || !lv.graves.length) saveError();
@@ -8975,13 +9053,17 @@
       const mercury = version >= 2 ? saveBoolean(raw.mercury) : false;
       const shrine = version >= 7 ? saveBoolean(raw.shrine) : false;
       const ancient = version >= 8 ? saveBoolean(raw.ancient) : false;
+      // Only Magma Golems carry the flag, so older golem saves are unchanged.
+      const magma = raw.magma === undefined ? false : saveBoolean(raw.magma);
+      if (magma && version < 15) saveError();
       if ((shrine && (mercury || lv.id !== 'stage12' || !lv.golemShrine)) ||
-          (ancient && (lv.id !== 'stage13' || mercury || shrine))) saveError();
+          (ancient && (lv.id !== 'stage13' || mercury || shrine || magma)) ||
+          (magma && (lv.id !== 'stage15' || mercury || shrine || ancient))) saveError();
       const base = mercury ? BALANCE.mercuryGolemHp : BALANCE.golemHp;
       const multiplier = shrine ? BALANCE.shrineGolemMultiplier : 1;
       let armour = legacyArmour;
-      if (ancient) {
-        if (saveNumber(raw.maxHp) !== BALANCE.ancientGolemHp) saveError();
+      if (ancient || magma) {
+        if (saveNumber(raw.maxHp) !== (magma ? BALANCE.magmaGolemHp : BALANCE.ancientGolemHp)) saveError();
       } else if (version >= 3) {
         const oldBase = version < 6 ? base / 2 : base;
         const maxHp = saveNumber(raw.maxHp, oldBase * multiplier,
@@ -8992,7 +9074,7 @@
         armour = (maxHp / multiplier - oldBase) / (version < 6 ? 1 : 2);
         if (!allowed.some((amount) => Math.abs(amount - armour) < 1e-8)) saveError();
       } else if (saveNumber(raw.hp) > base / 2) saveError();
-      enemy = makeGolem(x, y, mercury, armour, shrine, ancient);
+      enemy = makeGolem(x, y, mercury, armour, shrine, ancient, magma);
     } else {
       const skeleton = version >= 8 ? saveBoolean(raw.skeleton) : false;
       if ((skeleton && !['stage13', 'stage14'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
@@ -9053,7 +9135,7 @@
   function restorePickup(raw, lv, version) {
     saveObject(raw);
     if (typeof raw.item !== 'string' || !Object.hasOwn(ITEMS, raw.item) || ITEMS[raw.item].isTool ||
-        (version < 14 && ['obsidian', 'bone'].includes(raw.item))) saveError();
+        (version < 14 && ['obsidian', 'bone'].includes(raw.item)) || (version < 15 && raw.item === 'nickel')) saveError();
     if (!['ground', 'flying'].includes(raw.phase) || !['other', 'mining', 'melter', 'prospector', 'golem'].includes(raw.source)) saveError();
     const p = {
       item: raw.item, count: saveInteger(raw.count, 1, MAX_SAVED_COUNT),
@@ -9084,7 +9166,8 @@
       if (!Array.isArray(values) || values.length !== (legacyHome ? oldW * oldH : size)) saveError();
       for (const t of values) {
         if (!Number.isInteger(t) || !Object.hasOwn(TILES, t) || t === STALAGMITE ||
-            (version < 9 && t === BASALT) || (version < 14 && (t === OBSIDIAN || t === BONE))) saveError();
+            (version < 9 && t === BASALT) || (version < 14 && (t === OBSIDIAN || t === BONE)) ||
+            (version < 15 && t === NICKEL)) saveError();
       }
       if (!legacyHome) return Uint8Array.from(values);
       // Expand an authentic old Home without scaling coordinates. Its old
@@ -9105,6 +9188,15 @@
     }
     lv.tiles = tiles(raw.tiles);
     lv.originalTiles = tiles(raw.originalTiles);
+    // Version 15 gives Steaming Stones a way down. Older saves have no exit
+    // there, so add one: a solid tile becomes a covered stair (mined like the
+    // other exits), and open floor, or a tile already mined, becomes a plain
+    // stair. Nothing standing in the open is ever buried.
+    if (version < 15 && id === 'stage14' && lv.stairsDown) {
+      const exit = idx(lv, lv.stairsDown.tx, lv.stairsDown.ty);
+      const cover = TILES[lv.tiles[exit]].solid ? exitCoverTile(lv) : STAIRS_DOWN;
+      lv.tiles[exit] = lv.originalTiles[exit] = cover;
+    }
     // Version 8 generated the Ancient Mine before its intended resources were
     // specified. Replace only its old ore types in both terrain snapshots:
     // Stone becomes Basalt, Titanium becomes Diamond, and Quartz becomes Iron.
@@ -9409,7 +9501,8 @@
       if (cell === null) return null;
       saveObject(cell);
       if (typeof cell.item !== 'string' || !Object.hasOwn(ITEMS, cell.item) ||
-          (data.version < 14 && ['obsidian', 'bone', 'obsidianPickaxe', 'boneDagger'].includes(cell.item))) saveError();
+          (data.version < 14 && ['obsidian', 'bone', 'obsidianPickaxe', 'boneDagger'].includes(cell.item)) ||
+          (data.version < 15 && cell.item === 'nickel')) saveError();
       const def = ITEMS[cell.item];
       if (def.isTool) {
         if (data.version < 10 || (expectedKind && def.kind !== expectedKind) || saveInteger(cell.count, 1, 1) !== 1) saveError();
@@ -9440,7 +9533,7 @@
         (data.version < 5 && STAGE9_ITEMS.has(item)) || (data.version < 6 && STAGE10_ITEMS.has(item)) ||
         (data.version < 7 && CAVERN_TEMPLE_ITEMS.has(item)) || (data.version < 9 && item === 'basalt') ||
         (data.version < 10 && ['liquidSilver', 'liquidTitanium'].includes(item)) ||
-        (data.version < 14 && ['obsidian', 'bone'].includes(item))) && !Object.hasOwn(rawStorage, item)
+        (data.version < 14 && ['obsidian', 'bone'].includes(item)) || (data.version < 15 && item === 'nickel')) && !Object.hasOwn(rawStorage, item)
         ? 0 : saveInteger(rawStorage[item], 0, MAX_SAVED_COUNT)]));
     const hasMercury = nextStorage.mercury > 0 || nextInventory.some((cell) =>
       cell && (cell.item === 'mercury' || (ITEMS[cell.item].isTool && cell.mercury))) ||
@@ -9462,7 +9555,8 @@
 
     const savedAreas = saveObject(data.areas), nextLevels = {}, exitLayouts = {};
     if ((data.version < 8 && Object.hasOwn(savedAreas, 'stage13')) ||
-        (data.version < 14 && Object.hasOwn(savedAreas, 'stage14'))) saveError();
+        (data.version < 14 && Object.hasOwn(savedAreas, 'stage14')) ||
+        (data.version < 15 && Object.hasOwn(savedAreas, 'stage15'))) saveError();
     for (const id of Object.keys(AREA_BUILDERS)) {
       nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
@@ -10061,7 +10155,7 @@
     ITEMS,
     FLOOR, WALL, STONE, COAL, COPPER, IRON, GOLD, SILVER, STALAGMITE, BAUXITE,
     WET, COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, DARKSTONE, BLACK_AMETHYST,
-    AMETHYST, MOSSY_STONE, DIAMOND, BASALT, OBSIDIAN, BONE, STAIRS_DOWN, STAIRS_UP,
+    AMETHYST, MOSSY_STONE, DIAMOND, BASALT, OBSIDIAN, BONE, NICKEL, STAIRS_DOWN, STAIRS_UP,
     get level() { return level; },
     levels,
     getTile,
@@ -10132,6 +10226,7 @@
     buildStage12,
     buildStage13,
     buildStage14,
+    buildStage15,
     buildSpecialCave,
     makeSlime,
     makeMole,

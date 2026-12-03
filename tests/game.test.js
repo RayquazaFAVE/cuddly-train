@@ -3310,7 +3310,7 @@ test('a real version-1 browser save is detected and migrated without losing any 
   assert.equal(game.golems[0].hp, 142); assert.equal(game.golems[0].disabled, 2);
   const exit = 36 * 64 + 42;
   const migrated = JSON.parse(game.createSaveText());
-  assert.equal(migrated.version, 14);
+  assert.equal(migrated.version, 15);
   for (const field of ['tiles', 'originalTiles']) {
     const expected = legacy.areas.stage5[field].slice(); expected[exit] = game.STONE;
     assertLegacyFormationOnly(game, 'stage5', expected, migrated.areas.stage5[field]);
@@ -3489,7 +3489,7 @@ test('the Home elevator resets destination terrain and preserves inventory, unlo
   assert.equal(g.activateElevator(),true);assert.equal(g.travelByElevator('stage6'),true);
   assert.equal(area.tiles[rock],g.QUARTZ);assert.equal(g.countItem('gold'),8);assert.equal(g.storage.iridium,12);
   suppressNewEnemySpawns(area);run.step(25);assert.equal(g.level.id,'stage6');
-  const text=g.createSaveText(),saved=JSON.parse(text);assert.equal(saved.version,14);assert.equal(saved.state.elevatorUnlocked,true);
+  const text=g.createSaveText(),saved=JSON.parse(text);assert.equal(saved.version,15);assert.equal(saved.state.elevatorUnlocked,true);
   const next=createGame({autoStart:false});next.game.loadSaveText(text);assert.equal(next.game.level.id,'stage6');
   next.elements.resume.click();next.game.enterLevel('home');next.game.openStation('elevator');
   assert.equal(next.elements['elevator-floors'].children[1].disabled,true);
@@ -4095,7 +4095,7 @@ test('genuine version-3 Stage 7 saves gain the new exit without losing the revea
   assert.equal(game.getTile(37, 36), game.STAIRS_DOWN);
   assert.equal(game.getTile(40, 36), game.STONE);
   const now = JSON.parse(game.createSaveText());
-  assert.equal(now.version, 14);
+  assert.equal(now.version, 15);
   for (const field of ['tiles', 'originalTiles']) {
     const expected = old.areas.stage7[field].slice(); expected[36 * 72 + 40] = game.STONE;
     assertLegacyFormationOnly(game, 'stage7', expected, now.areas.stage7[field]);
@@ -4471,7 +4471,7 @@ test('current saves round-trip active skeletons, bones, healing, loot and timers
   game.storage.polishedSapphire = 7; game.state.hp = 63; game.state.healDelay = 2.35;
   game.state.infectedSkeletonsSlain = 5; game.level.infectedSkeletonTimer = 4.2;
   const expected = comparableSave(game);
-  assert.equal(expected.version, 14);
+  assert.equal(expected.version, 15);
   const restored = createGame({ autoStart: false });
   restored.game.loadSaveText(JSON.stringify({ ...expected, savedAt: new Date().toISOString() }));
   assert.deepEqual(comparableSave(restored.game), expected);
@@ -4511,7 +4511,7 @@ test('a genuine v4 Haunted Descent save gains both Stage 9 stairs without losing
   assert.equal(game.countItem('ruby'), 4); assert.equal(game.countItem('polishedRuby'), 2);
   assert.equal(game.storage.polishedQuartz, 8);
   for (const item of ['sapphire', 'darkstone', 'polishedSapphire']) assert.equal(game.storage[item], 0);
-  const now = JSON.parse(game.createSaveText()); assert.equal(now.version, 14);
+  const now = JSON.parse(game.createSaveText()); assert.equal(now.version, 15);
   for (const field of ['tiles', 'originalTiles']) {
     const expected = old.areas.stage8[field].slice(); expected[42 * 70 + 61] = game.STONE;
     assertLegacyFormationOnly(game, 'stage8', expected, now.areas.stage8[field]);
@@ -4858,7 +4858,7 @@ test('v7 saves resume an in-progress Warden warning, attack and arena state', ()
   step(1); assert.equal(boss.action, 'chargeWarning'); step(7);
   g.addItem('blackAmethyst', 3); g.storage.polishedBlackAmethyst = 2;
   const before = comparableSave(g), text = JSON.stringify({ ...before, savedAt: new Date().toISOString() });
-  assert.equal(before.version, 14);
+  assert.equal(before.version, 15);
   const restored = createGame({ autoStart: false }); restored.game.loadSaveText(text);
   assert.deepEqual(comparableSave(restored.game), before);
   assert.equal(restored.game.warden.action, 'chargeWarning');
@@ -4890,7 +4890,7 @@ test('genuine v5 Depths saves gain the Stage 10 stair while preserving haunted e
   const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-warden-depths-v5.json'), 'utf8');
   const old = JSON.parse(text), restored = createGame({ autoStart: false }); restored.game.loadSaveText(text);
   const g = restored.game, now = JSON.parse(g.createSaveText());
-  assert.equal(now.version, 14); assert.equal(g.level.id, 'stage9');
+  assert.equal(now.version, 15); assert.equal(g.level.id, 'stage9');
   for (const field of ['tiles', 'originalTiles']) {
     const expected = old.areas.stage9[field].slice(); expected[41 * 72 + 61] = g.DARKSTONE;
     assert.deepEqual(now.areas.stage9[field], expected, `only the new stair changes ${field}`);
@@ -5293,7 +5293,7 @@ test('genuine v6 fights migrate proportionally with the new stair, spike cooldow
   const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-caverns-warden-v6.json'), 'utf8');
   const old = JSON.parse(text), loaded = createGame({ autoStart: false }); loaded.game.loadSaveText(text);
   const g = loaded.game, now = JSON.parse(g.createSaveText());
-  assert.equal(now.version, 14); assert.equal(g.level.id, 'stage10');
+  assert.equal(now.version, 15); assert.equal(g.level.id, 'stage10');
   assert.equal(g.warden.hp, old.warden.hp * 2); assert.equal(g.warden.phase, old.warden.phase);
   assert.equal(g.warden.action, 'spikes'); assert.equal(g.warden.hit, true);
   assert.equal(g.warden.spikeCooldown, g.BALANCE.wardenSpikeTick);
@@ -5861,7 +5861,7 @@ test('genuine version-7 Temple saves keep terrain progress and legacy guardian a
   const guardian = g.golems[0];
   assert.equal(guardian.shrine, true); assert.equal(guardian.maxHp, 841.5);
   assert.equal(guardian.hp, 736.5); assert.equal(guardian.poisonTime, 0);
-  const v9 = g.createSaveText(); assert.equal(JSON.parse(v9).version, 14);
+  const v9 = g.createSaveText(); assert.equal(JSON.parse(v9).version, 15);
   const restored = createGame({ autoStart: false }); restored.game.loadSaveText(v9);
   assert.equal(restored.game.golems[0].maxHp, 841.5);
   assert.equal(restored.game.golems[0].hp, 736.5);
@@ -6104,7 +6104,7 @@ test('current saves round-trip Basalt in the bag, chest, ground, flying loot and
   miner.oreTarget = { tx: 11, ty: 22, tile: g.BASALT, goalTx: 10, goalTy: 22, route: [], routeIndex: 0 };
   miner.mineProgress = 0.35; miner.haul.gold = 3; g.prospectors.push(miner);
   const text = g.createSaveText(), saved = JSON.parse(text);
-  assert.equal(saved.version, 14); assert.equal(saved.storage.basalt, 12);
+  assert.equal(saved.version, 15); assert.equal(saved.storage.basalt, 12);
   const next = createGame({ autoStart: false }); next.game.loadSaveText(text);
   assert.deepEqual(comparableSave(next.game), comparableSave(g));
   assert.equal(next.game.countItem('basalt'), 7); assert.equal(next.game.storage.basalt, 12);
@@ -6126,10 +6126,10 @@ for (const variant of ['active', 'inactive']) {
     assert.equal(next.elements['continue-save'].disabled, false, 'the existing browser slot is recognized');
     next.elements['continue-save'].click();
     const g = next.game, now = JSON.parse(g.createSaveText());
-    assert.equal(g.state.mode, 'paused'); assert.equal(now.version, 14);
+    assert.equal(g.state.mode, 'paused'); assert.equal(now.version, 15);
     assert.equal(now.currentLevel, old.currentLevel); assert.equal(g.storage.basalt, 0);
     assert.deepEqual(now.inventory, [...old.inventory, ...Array(10).fill(null)]);
-    assert.deepEqual(now.storage, { ...old.storage, basalt: 0, liquidSilver: 0, liquidTitanium: 0, obsidian: 0, bone: 0 });
+    assert.deepEqual(now.storage, { ...old.storage, basalt: 0, liquidSilver: 0, liquidTitanium: 0, obsidian: 0, bone: 0, nickel: 0 });
     assert.deepEqual(now.player, old.player);
     const expectedState = structuredClone(old.state); delete expectedState.tools; delete expectedState.mercurySword; expectedState.bagPage = 0; expectedState.mercuryDiscovered = true;
     assert.deepEqual(now.state, expectedState);
@@ -6349,7 +6349,7 @@ test('current saves round-trip independent tool durability, Mercury, equipment, 
   g.addItem('copperSword', 1); g.inventory[toolAt(g, 'copperSword')].durability = 19;
   g.addItem('liquidSilver', 12); g.storage.liquidTitanium = 3; g.switchBagPage();
   const text = g.createSaveText(), first = JSON.parse(text);
-  assert.equal(first.version, 14); assert.equal(first.inventory.length, 20); assert.equal(first.state.bagPage, 1);
+  assert.equal(first.version, 15); assert.equal(first.inventory.length, 20); assert.equal(first.state.bagPage, 1);
   const loaded = createGame({ autoStart: false, legacyTools: false }); loaded.game.loadSaveText(text);
   assert.deepEqual(comparableSave(loaded.game), comparableSave(g));
   assert.equal(loaded.game.equipment.pickaxe.durability, 14); assert.equal(loaded.game.equipment.sword.durability, 7);
@@ -6361,7 +6361,7 @@ for (const variant of ['active', 'inactive']) {
     const text = fs.readFileSync(path.join(__dirname, 'fixtures', `pre-crafting-tools-${variant}-v9.json`), 'utf8');
     const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false }); run.game.loadSaveText(text);
     const g = run.game, now = JSON.parse(g.createSaveText());
-    assert.equal(now.version, 14); assert.equal(now.currentLevel, old.currentLevel);
+    assert.equal(now.version, 15); assert.equal(now.currentLevel, old.currentLevel);
     assert.deepEqual(now.inventory.slice(0, 10), old.inventory); assert.equal(now.inventory.slice(10).filter(Boolean).length, 0);
     assert.equal(g.equipment.pickaxe.item, 'titaniumPickaxe'); assert.equal(g.equipment.pickaxe.durability, 80);
     assert.equal(g.equipment.sword.item, 'ironSword'); assert.equal(g.equipment.sword.mercury, true); assert.equal(g.equipment.sword.durability, 65);
@@ -6840,9 +6840,9 @@ test('genuine v11 saves gain safe exit formations without losing discoveries or 
     const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false });
     assert.equal(old.version, 11); run.game.loadSaveText(text);
     const g = run.game, now = JSON.parse(g.createSaveText()), area = g.levels.stage3;
-    assert.equal(now.version, 14); assert.equal(now.currentLevel, old.currentLevel);
+    assert.equal(now.version, 15); assert.equal(now.currentLevel, old.currentLevel);
     assert.deepEqual(now.inventory, old.inventory); assert.deepEqual(now.equipment, old.equipment);
-    assert.deepEqual(now.storage, { ...old.storage, obsidian: 0, bone: 0 }); assert.deepEqual(now.melter, old.melter);
+    assert.deepEqual(now.storage, { ...old.storage, obsidian: 0, bone: 0, nickel: 0 }); assert.deepEqual(now.melter, old.melter);
     assert.deepEqual(now.areas.stage3.pickups, old.areas.stage3.pickups);
     assert.deepEqual(now.areas.stage3.prospectors, old.areas.stage3.prospectors);
     assert.deepEqual(now.areas.stage3.damage, old.areas.stage3.damage);
@@ -7107,7 +7107,7 @@ test('the unlisted area has an exit lift but is never an elevator destination', 
   assert.equal(g.level.elevators.length, 1);
   assert.equal(g.useElevator(g.level.elevators[0]), true);
   const labels = e['elevator-floors'].children.map((b) => `${b.textContent} ${b.attributes['aria-label']}`);
-  assert.equal(labels.length, 15, 'only Home and the fourteen ordinary floors are listed');
+  assert.equal(labels.length, 16, 'only Home and the fifteen ordinary floors are listed');
   assert.ok(labels.every((label) => !/secret|special|mercury/i.test(label)));
   assert.equal(g.travelByElevator('special'), false);
   assert.equal(g.travelByElevator('home'), true, 'the unlisted area can be exited by elevator');
@@ -7124,8 +7124,8 @@ for (const variant of ['home', 'active', 'unlocked']) {
     assert.equal(old.version, 12); assert.ok(old.areas.home.tiles.includes(2), 'fixture has the former Home outcrop');
     run.game.loadSaveText(text);
     const g = run.game, now = JSON.parse(g.createSaveText()), expected = structuredClone(old);
-    expected.version = 14; expected.savedAt = now.savedAt;
-    expected.storage.obsidian = expected.storage.bone = 0;
+    expected.version = 15; expected.savedAt = now.savedAt;
+    expected.storage.obsidian = expected.storage.bone = expected.storage.nickel = 0;
     for (const field of ['tiles', 'originalTiles']) {
       expected.areas.home[field] = expected.areas.home[field].map((tile) => tile === g.STONE ? g.FLOOR : tile);
       expected.areas.home[field][9 * 27 + 9] = g.STAIRS_DOWN;
@@ -7258,7 +7258,7 @@ test('Stage 13 conceals a natural exit and walking through it reaches Steaming S
   assert.equal(g.level.name, 'Steaming Stones');
   assert.equal(e['area-kicker'].textContent, 'Stage 14');
   assert.equal(e['area-subtitle'].textContent, 'The walls here are warmed by an unseen source');
-  assert.equal(g.level.upTarget, 'stage13'); assert.equal(g.level.downTarget, null);
+  assert.equal(g.level.upTarget, 'stage13'); assert.equal(g.level.downTarget, 'stage15');
   assert.equal(g.level.elevators.length, 1);
   const lift = g.level.elevators[0], up = g.level.stairsUp;
   assert.equal(Math.abs(lift.tx-up.tx)+Math.abs(lift.ty-up.ty), 1);
@@ -7281,7 +7281,10 @@ test('Steaming Stones always provides reachable Basalt, Gold, Obsidian and Bone 
     run.math.random = () => value;
     const area = g.buildStage14(), reachable = reachableWalkableTiles(g, area);
     assert.equal(area.tiles.includes(g.MERCURY), false);
-    for (const other of [g.STONE, g.IRON, g.SILVER, g.DIAMOND, g.MOSSY_STONE]) assert.equal(area.tiles.includes(other), false);
+    // The only stone is the cover over the way down, in the wall beside the far chamber.
+    const stoneAt = [...area.tiles.keys()].filter((i) => area.tiles[i] === g.STONE);
+    assert.deepEqual(stoneAt, [area.stairsDown.ty * area.w + area.stairsDown.tx]);
+    for (const other of [g.IRON, g.SILVER, g.DIAMOND, g.MOSSY_STONE]) assert.equal(area.tiles.includes(other), false);
     for (const tile of [g.BASALT, g.GOLD, g.OBSIDIAN, g.BONE]) {
       let accessible = 0;
       for (let i = 0; i < area.tiles.length; i++) {
@@ -7449,7 +7452,7 @@ for (const variant of ['active', 'inactive', 'opened']) {
     const old = JSON.parse(text), run = createGame({ autoStart: false, legacyTools: false });
     assert.equal(old.version, 13); run.game.loadSaveText(text);
     const g = run.game, now = JSON.parse(g.createSaveText()), expected = structuredClone(old);
-    expected.version = 14; expected.savedAt = now.savedAt; expected.storage.obsidian = expected.storage.bone = 0;
+    expected.version = 15; expected.savedAt = now.savedAt; expected.storage.obsidian = expected.storage.bone = expected.storage.nickel = 0;
     const at = 43 * 82 + 73;
     if (variant === 'opened') expected.areas.stage13.tiles[at] = expected.areas.stage13.originalTiles[at] = g.STAIRS_DOWN;
     assert.deepEqual(now, expected, 'only new empty resources, version and an already-mined exit can change');
@@ -7926,4 +7929,126 @@ test('cloud Save and Exit keeps the run when the server cannot be reached', asyn
   window.fetch = realFetch;
   elements['save-exit'].click();
   await waitFor(() => game.state.mode === 'menu');
+});
+
+// Stage 15, Journey to the Core: the Magma Golem, Nickel, glowing fissures,
+// and the way down from Steaming Stones.
+test('Steaming Stones leads down to Journey to the Core through a covered stair', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  const area = g.buildStage14();
+  assert.equal(area.downTarget, 'stage15');
+  const exit = area.stairsDown, at = exit.ty * area.w + exit.tx;
+  assert.equal(area.tiles[at], g.STONE, 'the way down starts covered');
+  assert.equal(area.originalTiles[at], g.STONE);
+  assert.equal(g.TILES[area.tiles[at - 1]].solid, false, 'the cover is reached from open floor');
+  assertExitReachable(g, area);
+});
+
+test('Journey to the Core is built with its arrival stair, Magma Golems, Nickel and glowing cracks', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  const area = g.buildStage15();
+  assert.equal(area.name, 'Journey to the Core');
+  assert.equal(area.upTarget, 'stage14');
+  assert.equal(area.downTarget, null, 'the last floor so far has no way down');
+  assert.equal(area.tiles[area.stairsUp.ty * area.w + area.stairsUp.tx], g.STAIRS_UP);
+  assert.ok(reachableWalkableTiles(g, area).has(`${area.stairsUp.tx},${area.stairsUp.ty}`));
+  assert.ok(area.tiles.includes(g.NICKEL), 'Nickel is present');
+  for (const tile of [g.BASALT, g.OBSIDIAN, g.BONE]) assert.ok(area.tiles.includes(tile), `${tile} is present`);
+  assert.ok(area.decor.filter((d) => d.kind === 'magmaCrack').length >= 10, 'glowing cracks are scattered');
+  assert.equal(area.tiles.includes(g.MERCURY), false);
+});
+
+test('Journey to the Core has its own kicker, subtitle and area name', () => {
+  const run = createGame({ legacyTools: false }), g = run.game, e = run.elements;
+  g.enterLevel('stage14'); g.enterLevel('stage15');
+  assert.equal(g.level.id, 'stage15');
+  assert.equal(e['area-kicker'].textContent, 'Stage 15');
+  assert.equal(e['area-subtitle'].textContent, 'The Core is within reach');
+  assert.equal(g.level.name, 'Journey to the Core');
+});
+
+test('the Magma Golem has the Golem speed and damage, sixteen Titanium Sword hits, and rests after 30 tiles', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  const golem = g.makeGolem(10.5 * 32, 10.5 * 32, false, 0, false, false, true);
+  assert.equal(golem.magma, true);
+  assert.equal(golem.mercury, false);
+  assert.equal(golem.ancient, false);
+  assert.equal(golem.speed, g.BALANCE.golemSpeed);
+  assert.equal(golem.dmg, g.BALANCE.golemDamage);
+  assert.equal(golem.maxHp, g.BALANCE.magmaGolemHp);
+  assert.equal(Math.ceil(golem.maxHp / g.TOOL_MATERIALS.titanium.damage), 16, 'sixteen Titanium Sword hits');
+  assert.ok(Math.ceil((golem.maxHp - 1) / g.TOOL_MATERIALS.titanium.damage) === 16);
+  assert.equal(golem.moveLimit, 30 * 32, 'thirty tiles, then it rests');
+  assert.equal(golem.disabled, 0);
+});
+
+test('Journey to the Core spawns Magma Golems and Skeletons, and nowhere else', () => {
+  const run = createGame({ legacyTools: false }), g = run.game;
+  g.enterLevel('stage14'); g.enterLevel('stage15');
+  suppressNewEnemySpawns(g.level); g.level.golemTimer = 0; g.level.infectedSkeletonTimer = 0;
+  g.golems.length = 0; g.infectedSkeletons.length = 0;
+  const golem = g.spawnGolemAwayFromPlayer();
+  assert.ok(golem, 'a golem spawns here');
+  assert.equal(golem.magma, true);
+  const skeleton = g.spawnInfectedSkeletonAwayFromPlayer();
+  assert.ok(skeleton, 'a skeleton spawns here');
+  assert.equal(skeleton.kind, 'skeleton');
+  g.enterLevel('stage14');
+  assert.equal(g.spawnGolemAwayFromPlayer(), null, 'Steaming Stones has no golems');
+});
+
+test('a saved Journey to the Core keeps its Magma Golems and their health', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage14'); g.enterLevel('stage15');
+  suppressNewEnemySpawns(g.level);
+  const golem = g.makeGolem(g.player.x + 64, g.player.y, false, 0, false, false, true);
+  golem.hp = 300; golem.moved = 40; golem.disabled = 1.5;
+  g.golems.length = 0; g.golems.push(golem);
+  const text = g.createSaveText(), saved = JSON.parse(text);
+  assert.equal(saved.version, 15);
+  const next = createGame({ autoStart: false, legacyTools: false });
+  next.game.loadSaveText(text);
+  const back = next.game.golems.find((x) => x.magma);
+  assert.ok(back, 'the Magma Golem comes back');
+  assert.equal(back.hp, 300);
+  assert.equal(back.maxHp, next.game.BALANCE.magmaGolemHp);
+  assert.equal(back.moved, 40);
+  // Ordinary golems keep their old save shape: no magma flag is written.
+  g.golems.length = 0; g.golems.push(g.makeGolem(g.player.x + 96, g.player.y));
+  assert.equal(Object.hasOwn(JSON.parse(g.createSaveText()).enemies.golems[0] || {}, 'magma'), false);
+});
+
+test('an older Steaming Stones save gains the way down without changing the rest of the floor', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage13'); g.enterLevel('stage14'); g.enterLevel('home');
+  const saved = JSON.parse(g.createSaveText());
+  const area = saved.areas.stage14, exit = g.buildStage14().stairsDown, at = exit.ty * g.buildStage14().w + exit.tx;
+  // Recreate a version-14 floor: plain rock where the new stair now sits.
+  saved.version = 14;
+  area.tiles[at] = area.originalTiles[at] = g.GOLD;
+  const old = createGame({ autoStart: false, legacyTools: false });
+  old.game.loadSaveText(JSON.stringify(saved));
+  const migrated = old.game.levels.stage14;
+  assert.equal(migrated.tiles[at], g.STONE, 'the exit becomes a covered stair');
+  assert.equal(migrated.originalTiles[at], g.STONE);
+  assert.equal(migrated.downTarget, 'stage15');
+  assertExitReachable(g, migrated);
+  // An open-floor exit (already mined) becomes a plain stair instead.
+  const open = JSON.parse(JSON.stringify(saved));
+  open.areas.stage14.tiles[at] = open.areas.stage14.originalTiles[at] = g.FLOOR;
+  const second = createGame({ autoStart: false, legacyTools: false });
+  second.game.loadSaveText(JSON.stringify(open));
+  assert.equal(second.game.levels.stage14.tiles[at], g.STAIRS_DOWN);
+  assert.equal(second.game.levels.stage14.originalTiles[at], g.STAIRS_DOWN);
+});
+
+test('every Journey to the Core chamber is reachable from the arrival stair', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  for (const seed of [0, 0.5, 0.999999]) {
+    run.math.random = () => seed;
+    const area = g.buildStage15(), reachable = reachableWalkableTiles(g, area);
+    for (const [x, y] of [[8,10],[24,9],[41,12],[58,9],[73,12],[66,29],[45,31],[25,32],[9,33],[12,47],[35,47],[59,47],[75,46]]) {
+      assert.ok(reachable.has(`${x},${y}`), `seed ${seed}: chamber ${x},${y} is connected`);
+    }
+  }
 });

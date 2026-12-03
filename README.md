@@ -4,7 +4,7 @@ A top-down dungeon mining game. Start safe in **Home Base**, explore **Cave Entr
 then descend through **Dreadful Tunnels**, **Auag Cavern**, **Stalag Cavern**,
 **Alumina Cave**, **Luscious Cave**, **Spiral Cavern**, **Haunted Descent** and
 **Pitch-Black Depths**, **Warden’s Core**, **Amethyst Cavern**, **Ancient Temple**,
-**Ancient Mine** and **Steaming Stones**.
+**Ancient Mine**, **Steaming Stones** and **Journey to the Core**.
 
 No dependencies, no build step. Open `index.html` and play, or serve the folder:
 
@@ -326,7 +326,15 @@ this floor is also reachable through the elevator network.
 where steam drifts above the stone. Mine **Basalt, Gold, Obsidian and Bone** and watch for
 **Skeleton Prospectors**, with the same health, mining and dynamite behavior described
 above. Stairs lead back to the Ancient Mine, and the arrival elevator joins the network
-once this floor has been visited.
+once this floor has been visited. Stairs lead down to Journey to the Core.
+
+### Stage 15 · Journey to the Core
+
+“The Core is within reach.” A hot red cave lit by glowing cracks in the rock. Mine **Nickel,
+Obsidian, Basalt and Bone**; Nickel has no use yet. Watch for **Skeletons**, and for
+**Magma Golems**: they move at the same speed and hit as ordinary Golems, but need sixteen
+Titanium Sword hits. Every 30 tiles they walk, they stop for a few seconds, then carry on.
+Defeated Magma Golems drop Nickel and Stone.
 
 Obsidian and Bone each yield one piece per block. Bring **3 Obsidian** to the Forge for an
 **Obsidian Pickaxe**, or **3 Bone** for a **Bone Dagger**. There is no Obsidian Sword or
