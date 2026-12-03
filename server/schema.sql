@@ -29,3 +29,11 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   window_start INTEGER NOT NULL,
   count        INTEGER NOT NULL
 );
+
+-- Cloud saves: one save slot per account (added with the Save and Exit feature).
+CREATE TABLE IF NOT EXISTS saves (
+  account_id  TEXT PRIMARY KEY,
+  save_text   TEXT NOT NULL,
+  saved_at    TEXT NOT NULL,
+  FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);

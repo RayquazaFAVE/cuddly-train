@@ -2518,7 +2518,7 @@ test('failed full-bag presses do not unlock trades; Aluminum exchanges need room
 
 /* ------------------------------------------------------------ save system */
 
-test('the pause button saves a browser slot and Continue restores it after a reload', () => {
+test('Save and Exit needs an account, then keeps the run and returns to the title screen', () => {
   const storage = createMemoryStorage();
   const first = createGame({ storage });
   first.game.addItem('iron', 23);
@@ -2526,8 +2526,22 @@ test('the pause button saves a browser slot and Continue restores it after a rel
   first.game.state.tools.pickaxe = 2;
   first.elements['pause-btn'].click(); // also works in the first second of a run
   assert.equal(first.game.state.mode, 'paused');
-  first.elements['save-browser'].click();
-  assert.match(first.elements['pause-save-status'].textContent, /Saved in this browser/);
+  assert.equal(first.elements['save-browser'], undefined, 'the old Save to browser button is gone');
+
+  // Signed out: the run stays put and nothing is written.
+  first.elements['save-exit'].click();
+  assert.equal(first.game.state.mode, 'paused');
+  assert.match(first.elements['pause-save-status'].textContent, /Sign in first/);
+  assert.equal(storage.getItem(first.game.saveKey), null);
+
+  // Signed in (browser-only account): the save is written and the title returns.
+  first.game.createAccount('Digger', 'goldpickle', 'goldpickle');
+  first.elements['save-exit'].click();
+  assert.equal(first.game.state.mode, 'menu');
+  assert.equal(first.elements.menu.classList.contains('is-hidden'), false);
+  assert.equal(first.elements.pause.classList.contains('is-hidden'), true);
+  assert.equal(first.elements.hud.classList.contains('is-hidden'), true);
+  assert.match(first.elements['menu-save-status'].textContent, /Saved in/);
   assert.ok(storage.getItem(first.game.saveKey));
 
   const next = createGame({ storage, autoStart: false });
@@ -2853,7 +2867,7 @@ test('file import confirms replacement, preserves the browser slot, and rejects 
   assert.equal(current.game.state.mode, 'paused');
   assert.equal(current.game.countItem('bauxite'), 15);
   assert.equal(current.game.countItem('coal'), 0);
-  assert.match(current.elements['pause-save-status'].textContent, /Save to browser/);
+  assert.match(current.elements['pause-save-status'].textContent, /Save and Exit/);
   assert.equal(storage.getItem(current.game.saveKey), oldSlot, 'importing alone must not overwrite the browser slot');
 });
 
@@ -7855,4 +7869,61 @@ test('an expired cloud session falls back to signed out instead of crashing', as
   await waitFor(() => reload.game.account === null);
   assert.equal(reload.elements['account-label'].textContent, 'Sign in');
   assert.equal(reload.elements.profile.classList.contains('is-hidden'), true);
+});
+
+test('cloud Save and Exit keeps the run on the account and Continue restores it on another device', async () => {
+  const storage = createMemoryStorage();
+  const first = cloudGame({ storage });
+  await first.game.cloudSignUp('Traveler', 'lanternlight');
+  await waitFor(() => first.game.account && first.game.account.cloud);
+
+  first.game.start();
+  first.game.addItem('iron', 23);
+  first.elements['pause-btn'].click();
+  first.elements['save-exit'].click();
+  await waitFor(() => first.game.state.mode === 'menu');
+  assert.equal(first.elements.menu.classList.contains('is-hidden'), false);
+  assert.equal(first.elements['continue-save'].classList.contains('is-hidden'), false);
+  assert.match(first.elements['menu-save-status'].textContent, /on your account/);
+  assert.equal(first.d1.db.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 1);
+  assert.equal(storage.getItem(first.game.saveKey), null, 'cloud saves never touch the browser slot');
+
+  // Another device: a fresh browser signs into the same account.
+  const other = cloudGame({ d1: first.d1, storage: createMemoryStorage() });
+  other.elements['account-open'].click();
+  other.elements['account-username'].value = 'Traveler';
+  other.elements['account-password'].value = 'lanternlight';
+  other.elements['account-form'].dispatch('submit');
+  await waitFor(() => other.game.account && other.game.account.username === 'Traveler');
+  await waitFor(() => !other.elements['continue-save'].classList.contains('is-hidden'));
+
+  other.elements['continue-save'].click();
+  await waitFor(() => other.game.state.mode === 'paused');
+  assert.equal(other.game.countItem('iron'), 23);
+
+  // Signing out hides the save from the title screen again.
+  other.elements.resume.click();
+  await other.game.signOutAccount();
+  await waitFor(() => other.game.account === null);
+  assert.equal(other.elements['continue-save'].classList.contains('is-hidden'), true);
+});
+
+test('cloud Save and Exit keeps the run when the server cannot be reached', async () => {
+  const { game, elements, window } = cloudGame();
+  await game.cloudSignUp('Stranded', 'lanternlight');
+  game.start();
+  game.addItem('iron', 9);
+  elements['pause-btn'].click();
+
+  const realFetch = window.fetch;
+  window.fetch = async () => { throw new TypeError('network down'); }; // the school network drops out
+  elements['save-exit'].click();
+  await waitFor(() => /Could not save to your account/.test(elements['pause-save-status'].textContent));
+  assert.equal(game.state.mode, 'paused', 'the run must not be lost or closed');
+  assert.equal(elements['save-exit'].disabled, false, 'the button works again for a retry');
+  assert.equal(game.countItem('iron'), 9);
+
+  window.fetch = realFetch;
+  elements['save-exit'].click();
+  await waitFor(() => game.state.mode === 'menu');
 });

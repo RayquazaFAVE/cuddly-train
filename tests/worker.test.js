@@ -208,3 +208,41 @@ test('malformed requests are rejected without a crash', async () => {
   const unknown = await app.call('GET', '/nope');
   assert.equal(unknown.status, 404);
 });
+
+test('cloud saves: one slot per account, private to its owner, removed with the account', async () => {
+  const app = await createApp();
+  const alice = (await signup(app, 'SaveAlice', 'castle-keep-1')).data.token;
+  const bob = (await signup(app, 'SaveBob', 'castle-keep-2')).data.token;
+  const sample = JSON.stringify({ format: 'mining-simulator-save', version: 14, currentLevel: 'stage1', state: { time: 42 } });
+
+  // Nothing saved yet, and saves need a session.
+  assert.deepEqual((await app.call('GET', '/save', undefined, alice)).data, { save: null });
+  assert.equal((await app.call('GET', '/save')).status, 401);
+  assert.equal((await app.call('PUT', '/save', { text: sample })).status, 401);
+
+  const put = await app.call('PUT', '/save', { text: sample }, alice);
+  assert.equal(put.status, 200);
+  assert.equal(put.data.save.text, sample);
+  assert.ok(Number.isFinite(Date.parse(put.data.save.savedAt)));
+
+  // A second save replaces the first instead of piling up.
+  const newer = sample.replace('"time":42', '"time":420');
+  await app.call('PUT', '/save', { text: newer }, alice);
+  const got = await app.call('GET', '/save', undefined, alice);
+  assert.equal(got.data.save.text, newer);
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 1);
+
+  // Bob never sees Alice's save.
+  assert.deepEqual((await app.call('GET', '/save', undefined, bob)).data, { save: null });
+
+  // Bad input is refused before it is stored.
+  assert.equal((await app.call('PUT', '/save', { text: 'not json' }, alice)).status, 400);
+  assert.equal((await app.call('PUT', '/save', { text: '[1,2]' }, alice)).status, 400);
+  assert.equal((await app.call('PUT', '/save', {}, alice)).status, 400);
+  assert.equal((await app.call('PUT', '/save', { text: `{"pad":"${'x'.repeat(950 * 1024)}"}` }, alice)).status, 413);
+  assert.deepEqual((await app.call('GET', '/save', undefined, alice)).data.save.text, newer);
+
+  // Deleting the account removes its save too.
+  await app.call('DELETE', '/me', { password: 'castle-keep-1' }, alice);
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 0, 'Alice was the only account with a save');
+});

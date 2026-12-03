@@ -28,6 +28,9 @@ const LOCK_MINUTES = 5;
 const IP_WINDOW_MS = 10 * 60 * 1000;
 const IP_MAX_ATTEMPTS = 40;
 const MAX_BODY_BYTES = 8 * 1024;
+// One save slot per account. Saves are JSON text of a few tens of KB; this cap
+// keeps every row well under D1's per-row limit.
+const MAX_SAVE_CHARS = 900 * 1024;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -123,9 +126,9 @@ function json(body, status, headers) {
   });
 }
 
-async function readJson(request) {
+async function readJson(request, limit = MAX_BODY_BYTES) {
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) throw new HttpError(413, 'That request is too large.');
+  if (text.length > limit) throw new HttpError(413, 'That request is too large.');
   if (!text) return {};
   try {
     const value = JSON.parse(text);
@@ -304,8 +307,36 @@ async function deleteMe(request, env, headers) {
   if (!safeEqualHex(attempt, row.hash)) throw new HttpError(403, 'That password does not match.');
 
   await env.DB.prepare('DELETE FROM sessions WHERE account_id = ?').bind(account.id).run();
+  await env.DB.prepare('DELETE FROM saves WHERE account_id = ?').bind(account.id).run();
   await env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(account.id).run();
   return new Response(null, { status: 204, headers });
+}
+
+async function getSave(request, env, headers) {
+  const { account } = await requireSession(request, env);
+  const row = await env.DB.prepare('SELECT save_text, saved_at FROM saves WHERE account_id = ?')
+    .bind(account.id).first();
+  const save = row ? { text: row.save_text, savedAt: row.saved_at } : null;
+  return json({ save }, 200, headers);
+}
+
+async function putSave(request, env, headers) {
+  const { account } = await requireSession(request, env);
+  const body = await readJson(request, MAX_SAVE_CHARS + 1024);
+  const text = typeof body.text === 'string' ? body.text : '';
+  if (!text) throw new HttpError(400, 'Send the save text.');
+  if (text.length > MAX_SAVE_CHARS) throw new HttpError(413, 'That save is too large to store.');
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (err) { parsed = null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'That save is not readable.');
+  }
+  const savedAt = new Date().toISOString();
+  await env.DB.prepare(
+    'INSERT INTO saves (account_id, save_text, saved_at) VALUES (?, ?, ?) ' +
+    'ON CONFLICT(account_id) DO UPDATE SET save_text = excluded.save_text, saved_at = excluded.saved_at',
+  ).bind(account.id, text, savedAt).run();
+  return json({ save: { text, savedAt } }, 200, headers);
 }
 
 /* ------------------------------------------------------------------ router */
@@ -326,6 +357,8 @@ async function route(request, env) {
     if (path === '/me' && request.method === 'GET') return await me(request, env, headers);
     if (path === '/me' && request.method === 'PATCH') return await renameMe(request, env, headers);
     if (path === '/me' && request.method === 'DELETE') return await deleteMe(request, env, headers);
+    if (path === '/save' && request.method === 'GET') return await getSave(request, env, headers);
+    if (path === '/save' && request.method === 'PUT') return await putSave(request, env, headers);
     return json({ error: 'Not found.' }, 404, headers);
   } catch (err) {
     if (err instanceof HttpError) return json({ error: err.message }, err.status, headers);

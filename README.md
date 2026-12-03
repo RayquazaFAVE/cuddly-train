@@ -53,15 +53,16 @@ shown in Render's deploy log, wait for the deploy to go live, then hard-refresh 
 
 Saving is **manual**. Pause with `Esc` or the top-right pause button, then choose:
 
-- **Save to browser** writes one save slot for this browser and site. Choose **Continue
-  saved game** on the title screen after reopening or refreshing. Saving again replaces
-  the previous browser save; starting a new game does not replace it until you save. The
-  game asks before a different run or imported file replaces an existing browser save.
+- **Save and Exit** stores the run on your account (signed in with a server account) and
+  returns to the title screen. Choose **Continue saved game** there to pick it up on any
+  device you sign into. Each account has one cloud save slot; saving again replaces it. A
+  browser-only account saves to this browser instead. Signed out, the button asks you to
+  sign in first and the run stays paused.
 - **Download save file** creates `mining-simulator-save.json` as a portable backup. Keep
   the file somewhere safe or move it to another device.
 - **Load save file** on the title or pause screen restores a downloaded backup. Loading
   while a run is paused asks for confirmation before replacing unsaved progress. The
-  imported file does not replace the browser slot until you choose **Save to browser**.
+  imported file is not saved anywhere until you choose **Save and Exit**.
 
 A loaded game starts paused. The save includes inventory, individual tools and durability,
 health, storage, Melter contents, trades, elevator power, visited floors, uncovered exits,

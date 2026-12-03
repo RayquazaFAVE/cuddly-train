@@ -502,7 +502,7 @@
     continueSave: document.getElementById('continue-save'),
     importSaveMenu: document.getElementById('import-save-menu'),
     importSavePause: document.getElementById('import-save-pause'),
-    saveBrowser: document.getElementById('save-browser'),
+    saveExit: document.getElementById('save-exit'),
     exportSave: document.getElementById('export-save'),
     saveFile: document.getElementById('save-file'),
     menuSaveStatus: document.getElementById('menu-save-status'),
@@ -2846,7 +2846,7 @@
       case 'Space':
         if (state.mode === 'playing') swing();
         else if (state.mode === 'menu') {
-          if (!el.continueSave.classList.contains('is-hidden') && !el.continueSave.disabled) loadBrowserSave();
+          if (!el.continueSave.classList.contains('is-hidden') && !el.continueSave.disabled) continueSave();
           else startGame();
         }
         else if (state.mode === 'paused') resumeGame();
@@ -7698,6 +7698,13 @@
   const CLOUD_SESSION_KEY = 'cuddly-train.cloud-session.v1';
 
   let account = null;          // { id, username, createdAt } while signed in
+  // Cloud save cache for the signed-in account: { text, savedAt } or null.
+  // cloudSaveOwner records whose save it is, so a sign-out or a different
+  // account never shows the previous player's save.
+  let cloudSave = null;
+  let cloudSaveOwner = null;
+  let continueBusy = false;
+  let saveExitBusy = false;
   let accountMode = 'signin';  // 'signin' | 'create'
   let saveDeleteArmed = false;
   let cloudToken = null;
@@ -8164,6 +8171,7 @@
   }
 
   function refreshAccountUI() {
+    syncCloudSaveCache();
     if (!el.accountOpen) return;
     const signedIn = !!account;
     el.accountOpen.classList.toggle('is-signed-out', !signedIn);
@@ -8267,6 +8275,26 @@
     } catch (err) {
       text = null;
     }
+    return summarizeSaveText(text);
+  }
+
+  function usesCloudSaves() {
+    return !!(account && account.cloud);
+  }
+
+  // The save the title screen and profile should show: the account's cloud
+  // save when signed in with a cloud account, otherwise this browser's slot.
+  function currentSaveText() {
+    if (usesCloudSaves()) return cloudSave ? cloudSave.text : null;
+    return browserSaveText();
+  }
+
+  function activeSaveSummary() {
+    if (!usesCloudSaves()) return browserSaveSummary();
+    return summarizeSaveText(cloudSave ? cloudSave.text : null);
+  }
+
+  function summarizeSaveText(text) {
     if (!text) return { exists: false };
     try {
       const data = JSON.parse(text);
@@ -8296,11 +8324,13 @@
     if (!host) return;
     host.innerHTML = '';
     saveDeleteArmed = false;
-    const summary = browserSaveSummary();
+    const summary = activeSaveSummary();
     if (!summary.exists) {
       const empty = document.createElement('p');
       empty.className = 'profile-empty';
-      empty.textContent = 'No save file in this browser yet. Pause a run and choose Save to browser.';
+      empty.textContent = usesCloudSaves()
+        ? 'No save on your account yet. Pause a run and choose Save and Exit.'
+        : 'No save file in this browser yet. Pause a run and choose Save and Exit.';
       host.appendChild(empty);
       return;
     }
@@ -8327,7 +8357,7 @@
     load.disabled = summary.damaged;
     load.addEventListener('click', () => {
       closeProfile();
-      loadBrowserSave();
+      continueSave();
     });
 
     const download = saveCardButton('Download', 'download');
@@ -8342,6 +8372,8 @@
     });
 
     const remove = saveCardButton('Delete', 'delete', 'save-card-danger');
+    // Cloud saves are kept on the account until the next Save and Exit.
+    remove.classList.toggle('is-hidden', usesCloudSaves());
     remove.addEventListener('click', () => {
       if (!saveDeleteArmed) {
         saveDeleteArmed = true;
@@ -8595,7 +8627,7 @@
     clearTouchMove();
     stage.classList.remove('is-playing');
     el.pause.classList.remove('is-hidden');
-    setSaveStatus(el.pauseSaveStatus, 'One browser save slot; saving replaces its previous contents. Download a backup file.');
+    setSaveStatus(el.pauseSaveStatus, pauseSaveHint());
     if (el.resume.focus) el.resume.focus({ preventScroll: true });
   }
 
@@ -9609,19 +9641,23 @@
 
   function refreshSaveMenu() {
     let text = null, message = 'Pause your game to save your progress.', error = false;
+    const cloud = usesCloudSaves();
     try {
-      text = browserSaveText();
+      text = currentSaveText();
       if (text) {
         if (text.length > MAX_SAVE_SIZE) throw new Error('The browser save is too large.');
         const header = JSON.parse(text);
         if (!header || header.format !== SAVE_FORMAT || !SUPPORTED_SAVE_VERSIONS.includes(header.version) ||
             !Object.hasOwn(AREA_NAMES, header.currentLevel) || typeof header.savedAt !== 'string' ||
             !Number.isFinite(Date.parse(header.savedAt))) throw new Error('The browser save cannot be read.');
-        message = `Saved in ${AREA_NAMES[header.currentLevel]} · ${new Date(header.savedAt).toLocaleString()}`;
+        const when = `${AREA_NAMES[header.currentLevel]} · ${new Date(header.savedAt).toLocaleString()}`;
+        message = cloud ? `Saved on your account in ${when}` : `Saved in ${when}`;
       }
     } catch (err) {
       text = null;
-      message = 'Browser save unavailable or damaged. Load a backup file or start a new game.';
+      message = cloud
+        ? 'Your account save could not be read. Start a new game or load a backup file.'
+        : 'Browser save unavailable or damaged. Load a backup file or start a new game.';
       error = true;
     }
     const hasSave = !!text;
@@ -9669,11 +9705,135 @@
     if (existing && existing !== browserSaveForRun) {
       requestSaveConfirmation('Replace browser save?',
         'This will replace the existing browser save with your current run.', 'Replace save',
-        () => writeBrowserSave(text, revision, mode), el.saveBrowser,
+        () => writeBrowserSave(text, revision, mode), el.saveExit,
         () => setSaveStatus(el.pauseSaveStatus, 'Browser save unchanged.'));
       return false;
     }
     return writeBrowserSave(text, revision, mode);
+  }
+
+  function pauseSaveHint() {
+    if (usesCloudSaves()) return 'Save and Exit keeps this run on your account. Download a backup file anytime.';
+    if (account) return 'Save and Exit keeps this run for your account on this device. Download a backup file anytime.';
+    return 'Sign in, then Save and Exit keeps this run on your account. Download a backup file anytime.';
+  }
+
+  function setSaveExitBusy(busy) {
+    saveExitBusy = !!busy;
+    if (el.saveExit) el.saveExit.disabled = !!busy;
+  }
+
+  // Keep the cached cloud save in step with whoever is signed in right now.
+  function syncCloudSaveCache() {
+    const owner = usesCloudSaves() ? account.id : null;
+    if (owner === cloudSaveOwner) return;
+    cloudSaveOwner = owner;
+    cloudSave = null;
+    refreshSaveMenu();
+    if (owner) loadCloudSaveCache(owner);
+  }
+
+  async function loadCloudSaveCache(owner) {
+    try {
+      const data = await cloudRequest('/save');
+      if (cloudSaveOwner !== owner) return; // signed out or switched while waiting
+      cloudSave = data.save ? { text: data.save.text, savedAt: data.save.savedAt } : null;
+    } catch (err) {
+      // Offline: leave the cache empty and try again on the next account refresh.
+      if (cloudSaveOwner === owner) cloudSaveOwner = null;
+    }
+    refreshSaveMenu();
+    if (profileVisible()) refreshProfile();
+  }
+
+  // Continue on the title screen. Cloud accounts fetch the latest save first,
+  // so a save made on another device shows up here.
+  async function continueSave() {
+    if (!usesCloudSaves()) return loadBrowserSave();
+    if (continueBusy) return false;
+    continueBusy = true;
+    try {
+      const data = await cloudRequest('/save');
+      if (state.mode !== 'menu') return false; // the player moved on while waiting
+      if (!data.save) {
+        cloudSave = null;
+        refreshSaveMenu();
+        setSaveStatus(el.menuSaveStatus, 'No save on your account yet.', true);
+        return false;
+      }
+      loadSaveText(data.save.text);
+      cloudSave = { text: data.save.text, savedAt: data.save.savedAt };
+      setSaveStatus(el.pauseSaveStatus, 'Save loaded. Press Keep going when ready.');
+      return true;
+    } catch (err) {
+      setSaveStatus(el.menuSaveStatus, `Could not load your account save. ${err.message}`, true);
+      return false;
+    } finally {
+      continueBusy = false;
+    }
+  }
+
+  // Save and Exit: store the run on the account, then return to the title.
+  async function saveAndExit() {
+    if (state.mode !== 'paused' || saveExitBusy) return false;
+    let text;
+    try {
+      text = createSaveText();
+      prepareSaveText(text); // never store a save we could not read back
+    } catch (err) {
+      setSaveStatus(el.pauseSaveStatus, `Could not save: ${err.message} Your run is still here.`, true);
+      return false;
+    }
+    const revision = saveLoadRevision, mode = state.mode;
+    if (usesCloudSaves()) {
+      setSaveExitBusy(true);
+      setSaveStatus(el.pauseSaveStatus, 'Saving to your account…');
+      let saved;
+      try {
+        saved = await cloudRequest('/save', { method: 'PUT', body: { text } });
+      } catch (err) {
+        setSaveStatus(el.pauseSaveStatus, `Could not save to your account. ${err.message} Your run is still here, so try again.`, true);
+        return false;
+      } finally {
+        setSaveExitBusy(false);
+      }
+      cloudSave = { text, savedAt: saved.save.savedAt };
+      refreshSaveMenu();
+    } else if (account) {
+      // Local (browser-only) account: the account's save lives in this browser.
+      if (!saveToBrowser()) return false;
+    } else {
+      setSaveStatus(el.pauseSaveStatus, 'Sign in first. Save and Exit keeps your run on your account.', true);
+      return false;
+    }
+    if (state.mode !== mode || saveLoadRevision !== revision) {
+      // The player pressed Keep going while the save was in flight.
+      setSaveStatus(el.pauseSaveStatus, 'Saved. You kept playing, so choose Save and Exit again to save what you have now.');
+      return true;
+    }
+    returnToTitle();
+    return true;
+  }
+
+  function returnToTitle() {
+    cancelSaveConfirmation(false);
+    saveLoadRevision++;
+    browserSaveForRun = null;
+    state.mode = 'menu';
+    state.openStation = null;
+    keys.clear();
+    clearTouchMove();
+    stage.classList.remove('is-playing');
+    el.pause.classList.add('is-hidden');
+    el.over.classList.add('is-hidden');
+    el.station.classList.add('is-hidden');
+    el.inventoryMenu.classList.add('is-hidden');
+    el.hud.classList.add('is-hidden');
+    el.dock.classList.add('is-hidden');
+    closeHomeOverlays();
+    el.menu.classList.remove('is-hidden');
+    refreshSaveMenu();
+    if (el.play && el.play.focus) el.play.focus({ preventScroll: true });
   }
 
   function loadBrowserSave() {
@@ -9750,7 +9910,7 @@
         throw new Error('The run changed while the file was being read; try loading it again.');
       }
       loadSaveText(text);
-      setSaveStatus(el.pauseSaveStatus, 'Save file loaded. Save to browser to keep it on this device.');
+      setSaveStatus(el.pauseSaveStatus, 'Save file loaded. Choose Save and Exit to keep it on your account.');
     } catch (err) {
       if (state.mode === 'playing') showToast('Save not loaded. Pause and try again.');
       else setSaveStatus(status, `Could not load the save file. ${err.message}`, true);
@@ -9811,11 +9971,11 @@
   bind(el.profileUsername, 'keydown', (e) => {
     if (e.code === 'Enter') { e.preventDefault(); saveProfileName(); }
   });
-  el.continueSave.addEventListener('click', loadBrowserSave);
+  el.continueSave.addEventListener('click', continueSave);
   el.importSaveMenu.addEventListener('click', chooseSaveFile);
   el.importSavePause.addEventListener('click', chooseSaveFile);
   el.saveFile.addEventListener('change', importSaveFile);
-  el.saveBrowser.addEventListener('click', saveToBrowser);
+  el.saveExit.addEventListener('click', saveAndExit);
   el.exportSave.addEventListener('click', downloadSaveFile);
   el.saveConfirmCancel.addEventListener('click', () => cancelSaveConfirmation());
   el.saveConfirmAccept.addEventListener('click', acceptSaveConfirmation);
@@ -9988,6 +10148,8 @@
     loadSaveText,
     saveToBrowser,
     loadBrowserSave,
+    saveAndExit,
+    continueSave,
     start: startGame,
   };
 

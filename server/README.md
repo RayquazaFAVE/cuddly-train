@@ -44,6 +44,13 @@ keeps its data permanently.
    Commit and push. The sign-in sheet now says "works on any device", and every
    sign-up and sign-in goes through the Worker.
 
+### Already set up? Update for cloud saves
+
+1. In the D1 **Console**, paste the whole of [`schema.sql`](schema.sql) and **Execute**.
+   It only adds the new `saves` table; existing accounts are untouched.
+2. Open the Worker → **Edit code**, replace everything with [`worker.mjs`](worker.mjs),
+   and **Deploy**.
+
 ### Lock it to your site (recommended)
 
 By default the Worker answers any website. Once you know your game's address,
@@ -70,6 +77,8 @@ All routes accept and return JSON. Private routes need `Authorization: Bearer <t
 | `GET /me` | — | `{ user }` |
 | `PATCH /me` | `{ username }` | `{ user }` |
 | `DELETE /me` | `{ password }` | `204`, account and sessions deleted |
+| `GET /save` | — | `{ save: { text, savedAt } }` or `{ save: null }` |
+| `PUT /save` | `{ text }` (the save file as text, up to 900 KB) | `{ save }` |
 
 `user` is `{ id, username, createdAt }`. Errors are `{ error: "..." }` with a
 status code: `400` bad input, `401` bad credentials or expired session, `403`
