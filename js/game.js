@@ -231,6 +231,7 @@
     { id: 'stage13', number: '13', name: 'Ancient Mine' },
     { id: 'stage14', number: '14', name: 'Steaming Stones' },
     { id: 'stage15', number: '15', name: 'Journey to the Core' },
+    { id: 'stage16', number: '16', name: 'Emberstone Descent' },
   ];
 
   /* -------------------------------------------------------------- balance */
@@ -300,6 +301,12 @@
     ancientGolemHp: 490, ancientGolemMoveLimit: 20 * TS,
     // Magma Golem: sixteen Titanium Sword hits (35 each). It rests after 30 tiles.
     magmaGolemHp: 540, magmaGolemMoveLimit: 30 * TS,
+    // Cinder Scorpion: thirteen Titanium Sword hits (35 each). Pincers hit
+    // hard but slowly; the tail is lighter, quicker, and reaches three tiles.
+    scorpionHp: 455, scorpionSpeed: 100, scorpionRadius: 12, scorpionDetect: 5 * TS,
+    scorpionPincerDamage: 20, scorpionPincerEvery: 1.1,
+    scorpionTailDamage: 8, scorpionTailEvery: 0.6, scorpionTailRange: 3 * TS, scorpionTailArc: 0.9,
+    scorpionHitInvulnerability: 0.3, maxScorpions: 6, scorpionSpawnEvery: 4.2,
     golemDisabledTime: 3,
     maxGolems: 5,
     golemSpawnEvery: 4.8,
@@ -499,6 +506,7 @@
     overProspectors: document.getElementById('over-prospectors'),
     overSpiders: document.getElementById('over-spiders'),
     overCrabocks: document.getElementById('over-crabocks'),
+    overScorpions: document.getElementById('over-scorpions'),
     overGolems: document.getElementById('over-golems'),
     overGhosts: document.getElementById('over-ghosts'),
     overGraveDiggers: document.getElementById('over-grave-diggers'),
@@ -641,6 +649,7 @@
     prospectorsSlain: 0,
     spidersSlain: 0,
     crabocksSlain: 0,
+    scorpionsSlain: 0,
     golemsSlain: 0,
     ghostsSlain: 0,
     graveDiggersSlain: 0,
@@ -674,6 +683,7 @@
   const slimes = [];
   const moles = [];
   const spiders = [];
+  const scorpions = [];
   const golems = [];
   const ghosts = [];
   const graveDiggers = [];
@@ -725,6 +735,7 @@
       slimeTimer: 0,
       moleTimer: 0,
       spiderTimer: 0,
+      scorpionTimer: 0,
       golemTimer: 0,
       prospectorTimer: 0,
       ghostTimer: 0,
@@ -795,7 +806,7 @@
   function exitCoverTile(lv) {
     if (lv.id === 'stage9' || lv.id === 'stage10') return DARKSTONE;
     if (lv.id === 'stage12') return MOSSY_STONE;
-    if (lv.id === 'stage13') return BASALT;
+    if (lv.id === 'stage13' || lv.id === 'stage16') return BASALT;
     return STONE;
   }
 
@@ -1539,13 +1550,50 @@
     }
     // The way down is a covered stair in the wall beside the far chamber:
     // mine the cover from the floor to reveal it, like the other exits.
-    let exit = null;
-    for (let tx = 66; tx < lv.w - 1 && !exit; tx++) {
-      if (isSolidInLevel(lv, tx, 46) && lv.tiles[idx(lv, tx - 1, 46)] === FLOOR) exit = { tx, ty: 46 };
-    }
-    if (!exit) throw new Error('Steaming Stones has no exit wall');
+    const exit = findWallExit(lv, 66, 46);
     lv.stairsDown = exit; lv.downTarget = 'stage15';
     lv.tiles[idx(lv, exit.tx, exit.ty)] = STAIRS_DOWN;
+    return captureOriginalTiles(lv);
+  }
+
+  // First solid tile on row ty, from fromTx eastward, that has open floor on
+  // its western side. Used to hide a way down in a chamber's wall.
+  function findWallExit(lv, fromTx, ty) {
+    for (let tx = fromTx; tx < lv.w - 1; tx++) {
+      if (isSolidInLevel(lv, tx, ty) && lv.tiles[idx(lv, tx - 1, ty)] === FLOOR) return { tx, ty };
+    }
+    throw new Error(`no exit wall on row ${ty}`);
+  }
+
+  function buildStage16() {
+    const lv = makeLevel('stage16', 'Emberstone Descent', 82, 58, false);
+    // A large central hall with a round wall of solid rock in its middle, two
+    // side rooms, and an arrival room in the north-west. The way down is
+    // hidden in the east room's wall, under Basalt.
+    carveRect(lv, 24, 14, 34, 26);     // central hall
+    carveRect(lv, 4, 20, 14, 12);      // west room
+    carveRect(lv, 17, 24, 7, 4);       // west passage
+    carveRect(lv, 60, 18, 16, 16);     // east room
+    carveRect(lv, 57, 24, 3, 4);       // east passage
+    carveRect(lv, 4, 4, 12, 9);        // arrival room
+    carveRect(lv, 9, 13, 4, 7);        // passage from the arrival room
+    // The round wall: an unbroken disc of rock left standing in the hall.
+    const cx = 41, cy = 27, radius = 5;
+    for (let ty = cy - radius; ty <= cy + radius; ty++) {
+      for (let tx = cx - radius; tx <= cx + radius; tx++) {
+        if (Math.hypot(tx - cx, ty - cy) <= radius) lv.tiles[idx(lv, tx, ty)] = WALL;
+      }
+    }
+    lv.stairsUp = { tx: 6, ty: 6 }; lv.upTarget = 'stage15';
+    lv.tiles[idx(lv, 6, 6)] = STAIRS_UP;
+    lv.spawn = { x: 6.5 * TS, y: 7.6 * TS };
+    lv.stairsDown = { tx: 76, ty: 25 }; lv.downTarget = null;
+    lv.tiles[idx(lv, 76, 25)] = STAIRS_DOWN;
+    seedOre(lv, 6, 6);
+    for (const [tx, ty, phase] of [[12, 9, 0.4], [32, 17, 1.2], [52, 16, 2.0], [30, 38, 0.8],
+      [50, 37, 2.4], [67, 22, 1.6], [70, 30, 2.8], [14, 27, 1.0], [8, 37, 2.2]]) {
+      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
+    }
     return captureOriginalTiles(lv);
   }
 
@@ -1568,6 +1616,11 @@
     lv.tiles[idx(lv, 7, 10)] = STAIRS_UP;
     lv.spawn = { x: 7.5 * TS, y: 11.6 * TS };
     seedOre(lv, 7, 10);
+    // The way down sits in the solid rock at the far east end, under the usual
+    // cover, as on the floor above.
+    const exit = findWallExit(lv, 76, 46);
+    lv.stairsDown = exit; lv.downTarget = 'stage16';
+    lv.tiles[idx(lv, exit.tx, exit.ty)] = STAIRS_DOWN;
     // Glowing fissures along the floor, spread across every chamber.
     const cracks = [[12, 8], [18, 12], [30, 7], [36, 13], [46, 9], [52, 14], [63, 8], [70, 15],
       [77, 15], [17, 28], [29, 26], [40, 27], [52, 28], [70, 27], [13, 40], [22, 42], [41, 42],
@@ -1729,7 +1782,12 @@
 
         const away = Math.hypot(tx - spawnTx, ty - spawnTy);
         const r = Math.random();
-        if (lv.id === 'stage15') {
+        if (lv.id === 'stage16') {
+          if (r < 0.3) lv.tiles[i] = BASALT;
+          else if (r < 0.5) lv.tiles[i] = OBSIDIAN;
+          else if (r < 0.7) lv.tiles[i] = NICKEL;
+          else lv.tiles[i] = BONE;
+        } else if (lv.id === 'stage15') {
           if (r < 0.3) lv.tiles[i] = NICKEL;
           else if (r < 0.5) lv.tiles[i] = OBSIDIAN;
           else if (r < 0.7) lv.tiles[i] = BASALT;
@@ -1822,6 +1880,7 @@
       stage13: [GOLD, DIAMOND, MOSSY_STONE, IRON, BASALT],
       stage14: [BASALT, GOLD, OBSIDIAN, BONE],
       stage15: [BASALT, OBSIDIAN, NICKEL, BONE],
+      stage16: [BASALT, OBSIDIAN, NICKEL, BONE],
       special: [STONE, TITANIUM, IRIDIUM, QUARTZ, MERCURY],
     };
     if (guaranteedOres[lv.id]) {
@@ -3075,7 +3134,7 @@
   /* ---------------------------------------------------------------- combat */
 
   function swordTargets() {
-    return [...slimes, ...moles, ...spiders, ...golems, ...level.prospectors,
+    return [...slimes, ...moles, ...spiders, ...scorpions, ...golems, ...level.prospectors,
       ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : [])];
   }
 
@@ -3109,6 +3168,7 @@
       const damage = playerSwordDamage(s);
       if (s.kind === 'mole') damageMole(s, damage, ang);
       else if (s.kind === 'spider' || s.kind === 'crabock') damageSpider(s, damage, ang);
+      else if (s.kind === 'scorpion') damageScorpion(s, damage, ang);
       else if (s.kind === 'golem') damageGolem(s, damage, ang);
       else if (s.kind === 'prospector') damageProspector(s, damage, ang);
       else if (s.kind === 'ghost') damageGhost(s, damage, ang);
@@ -3339,7 +3399,7 @@
   }
 
   function updateEnemyPoisons(dt) {
-    const enemies = [...slimes, ...moles, ...spiders, ...golems, ...level.prospectors,
+    const enemies = [...slimes, ...moles, ...spiders, ...scorpions, ...golems, ...level.prospectors,
       ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : [])];
     for (const enemy of enemies) {
       if (enemy.dead || !(enemy.poisonTime > 0)) continue;
@@ -3351,6 +3411,7 @@
         const damage = enemy.maxHp * BALANCE.enemyPoisonDamageFraction;
         if (enemy.kind === 'mole') damageMole(enemy, damage, 0, true);
         else if (enemy.kind === 'spider' || enemy.kind === 'crabock') damageSpider(enemy, damage, 0, true);
+        else if (enemy.kind === 'scorpion') damageScorpion(enemy, damage, 0, true);
         else if (enemy.kind === 'golem') damageGolem(enemy, damage, 0, true);
         else if (enemy.kind === 'prospector') damageProspector(enemy, damage, 0, true);
         else if (enemy.kind === 'graveDigger') damageGraveDigger(enemy, damage, 0, false, true);
@@ -3805,6 +3866,148 @@
     }
   }
 
+  /* ------------------------------------------------------------- scorpions */
+
+  function makeScorpion(x, y) {
+    const hp = BALANCE.scorpionHp;
+    return {
+      ...freshEnemyPoison(), kind: 'scorpion', x, y,
+      r: BALANCE.scorpionRadius, hp, maxHp: hp,
+      speed: BALANCE.scorpionSpeed, detect: BALANCE.scorpionDetect, dead: false, flash: 0,
+      attackCd: 0, tailCd: 0, pincer: 0, tail: 0, knockX: 0, knockY: 0,
+      facing: 0, walk: 0, chasing: false,
+      wanderAngle: rand(0, TAU), wanderTimer: rand(0.6, 1.8),
+      chaseRoute: [], chaseRouteIndex: 0, chaseGoal: '', chasePathTimer: 0,
+      stuckTime: 0,
+    };
+  }
+
+  function spawnScorpionAwayFromPlayer() {
+    if (level.id !== 'stage16') return null;
+    const p = playerTile();
+    for (let attempt = 0; attempt < 90; attempt++) {
+      const tx = randInt(1, level.w - 2), ty = randInt(1, level.h - 2);
+      const tile = getTile(tx, ty);
+      if (isSolid(tx, ty) || tile === STAIRS_UP || tile === STAIRS_DOWN) continue;
+      if (Math.hypot(tx - p.tx, ty - p.ty) < 7) continue;
+      const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
+      if (collidesAt(x, y, BALANCE.scorpionRadius)) continue;
+      const scorpion = makeScorpion(x, y);
+      scorpions.push(scorpion);
+      burst(x, y, 8, ['#7a2e1c', '#ff8a3d', '#2b1a16'], 70, 0.35, 0.07);
+      return scorpion;
+    }
+    return null;
+  }
+
+  // A tail strike reaches up to three tiles, but only in front of the scorpion.
+  function inTailReach(scorpion, target) {
+    const dx = target.x - scorpion.x, dy = target.y - scorpion.y;
+    if (Math.hypot(dx, dy) > BALANCE.scorpionTailRange + (target.r || BALANCE.playerRadius)) return false;
+    const aim = Math.atan2(dy, dx);
+    return Math.abs(Math.atan2(Math.sin(aim - scorpion.facing), Math.cos(aim - scorpion.facing))) <= BALANCE.scorpionTailArc;
+  }
+
+  function scorpionTailStrike(scorpion) {
+    const aim = (target) => Math.atan2(target.y - scorpion.y, target.x - scorpion.x);
+    // The player comes first. A disabled Magma Golem in reach is struck instead,
+    // which reinvigorates it: its rest ends and it walks again straight away.
+    if (state.mode === 'playing' && inTailReach(scorpion, player)) {
+      scorpion.tailCd = BALANCE.scorpionTailEvery; scorpion.tail = 0.3;
+      hurtPlayer(BALANCE.scorpionTailDamage, aim(player), false, BALANCE.scorpionHitInvulnerability);
+      return;
+    }
+  }
+
+  function damageScorpion(scorpion, amount, angle, poison = false) {
+    if (scorpion.dead) return;
+    scorpion.hp -= amount;
+    scorpion.flash = 0.16;
+    if (!poison) {
+      scorpion.knockX += Math.cos(angle) * 110;
+      scorpion.knockY += Math.sin(angle) * 110;
+      shake(0.3);
+    }
+    floaters.push({
+      x: scorpion.x, y: scorpion.y - scorpion.r - 8, text: String(amount),
+      color: '#ffd7a0', life: 0.7, maxLife: 0.7, vy: -52,
+    });
+    if (scorpion.hp > 0) return;
+    scorpion.dead = true;
+    state.scorpionsSlain += 1;
+    Sound.slimeDie();
+    burst(scorpion.x, scorpion.y, 12, ['#3b2118', '#ff7a3d', '#ffd08a'], 140, 0.45, 0.1);
+  }
+
+  function updateScorpions(dt) {
+    if (level.id !== 'stage16') return;
+    if (scorpions.filter((s) => !s.dead).length < BALANCE.maxScorpions) {
+      level.scorpionTimer -= dt;
+      if (level.scorpionTimer <= 0) {
+        level.scorpionTimer = BALANCE.scorpionSpawnEvery;
+        spawnScorpionAwayFromPlayer();
+      }
+    }
+
+    for (let i = scorpions.length - 1; i >= 0; i--) {
+      const scorpion = scorpions[i];
+      if (scorpion.dead) { scorpions.splice(i, 1); continue; }
+      scorpion.flash = Math.max(0, scorpion.flash - dt);
+      scorpion.attackCd = Math.max(0, scorpion.attackCd - dt);
+      scorpion.tailCd = Math.max(0, scorpion.tailCd - dt);
+      scorpion.pincer = Math.max(0, scorpion.pincer - dt);
+      scorpion.tail = Math.max(0, scorpion.tail - dt);
+      const dx = player.x - scorpion.x, dy = player.y - scorpion.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      scorpion.chasing = dist <= scorpion.detect;
+      let direction = null;
+      const speed = scorpion.speed * poisonSpeed(scorpion);
+      if (scorpion.chasing) {
+        direction = chaseDirection(scorpion, dt);
+        scorpion.wanderTimer = 0;
+      } else {
+        scorpion.wanderTimer -= dt;
+        if (scorpion.wanderTimer <= 0) {
+          scorpion.wanderTimer = rand(0.8, 1.8);
+          scorpion.wanderAngle = rand(0, TAU);
+        }
+        direction = { x: Math.cos(scorpion.wanderAngle), y: Math.sin(scorpion.wanderAngle) };
+      }
+      if (direction) scorpion.facing = Math.atan2(direction.y, direction.x);
+      const vx = (direction ? direction.x * speed : 0) + scorpion.knockX;
+      const vy = (direction ? direction.y * speed : 0) + scorpion.knockY;
+      scorpion.knockX *= Math.max(0, 1 - 8 * dt);
+      scorpion.knockY *= Math.max(0, 1 - 8 * dt);
+      const oldX = scorpion.x, oldY = scorpion.y;
+      if (!collidesAt(scorpion.x + vx * dt, scorpion.y, scorpion.r)) scorpion.x += vx * dt;
+      if (!collidesAt(scorpion.x, scorpion.y + vy * dt, scorpion.r)) scorpion.y += vy * dt;
+      if (Math.hypot(scorpion.x - oldX, scorpion.y - oldY) > 0.01) {
+        scorpion.walk += dt * 16;
+        scorpion.stuckTime = 0;
+      } else {
+        scorpion.stuckTime += dt;
+        if (scorpion.stuckTime > 0.5) {
+          scorpion.stuckTime = 0;
+          scorpion.wanderTimer = 0;
+          scorpion.chasePathTimer = 0;
+        }
+      }
+
+      // Pincers: slow, heavy melee against the player.
+      if (dist <= scorpion.r + BALANCE.playerRadius + 1 && scorpion.attackCd <= 1e-9) {
+        scorpion.attackCd = BALANCE.scorpionPincerEvery;
+        scorpion.pincer = 0.25;
+        hurtPlayer(BALANCE.scorpionPincerDamage, Math.atan2(dy, dx), false, BALANCE.scorpionHitInvulnerability);
+        if (state.mode !== 'playing') return;
+      }
+      // Tail: quicker and lighter, with three tiles of reach.
+      if (scorpion.tailCd <= 1e-9) {
+        scorpionTailStrike(scorpion);
+        if (state.mode !== 'playing') return;
+      }
+    }
+  }
+
   /* ---------------------------------------------------------------- Golems */
 
   function makeGolem(x, y, mercury = false, armour = tierDamage(), shrine = false, ancient = false, magma = false) {
@@ -3831,7 +4034,7 @@
   }
 
   function spawnGolemAwayFromPlayer() {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'special'].includes(level.id)) return null;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'special'].includes(level.id)) return null;
     const p = playerTile();
     for (let attempt = 0; attempt < 90; attempt++) {
       const tx = randInt(1, level.w - 2), ty = randInt(1, level.h - 2);
@@ -3840,7 +4043,8 @@
       if (Math.hypot(tx - p.tx, ty - p.ty) < 7) continue;
       const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
       if (collidesAt(x, y, BALANCE.golemRadius)) continue;
-      const golem = makeGolem(x, y, level.id === 'special', tierDamage(), false, level.id === 'stage13', level.id === 'stage15');
+      const golem = makeGolem(x, y, level.id === 'special', tierDamage(), false, level.id === 'stage13',
+        level.id === 'stage15' || level.id === 'stage16');
       golems.push(golem);
       burst(x, y, 9, golem.magma ? ['#7a2e22', '#ff8a3d', '#ffd08a'] : golem.mercury ? ['#8cb7bb', '#daf6ed', '#73c8d1'] : ['#766d63', '#b5a696', '#d4b290'], 65, 0.4, 0.08);
       return golem;
@@ -3849,7 +4053,7 @@
   }
 
   function updateGolems(dt) {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'special'].includes(level.id)) return;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'special'].includes(level.id)) return;
     if (golems.filter((golem) => !golem.dead && !golem.shrine).length < BALANCE.maxGolems) {
       level.golemTimer -= dt;
       if (level.golemTimer <= 0) {
@@ -4112,7 +4316,7 @@
     const damage = BALANCE.graveDiggerSpinDamage;
     // The shovel can hit any creature in the surrounding eight tiles (or on
     // the same tile), including other ghosts and Grave Diggers, but not itself.
-    for (const target of [...ghosts, ...graveDiggers, ...infectedSkeletons, ...slimes, ...moles, ...spiders, ...golems, ...level.prospectors]) {
+    for (const target of [...ghosts, ...graveDiggers, ...infectedSkeletons, ...slimes, ...moles, ...spiders, ...scorpions, ...golems, ...level.prospectors]) {
       if (target === digger || target.dead || !inRing(target.x, target.y)) continue;
       const angle = Math.atan2(target.y - digger.y, target.x - digger.x);
       if (target.kind === 'ghost') damageGhost(target, damage, angle);
@@ -4120,6 +4324,7 @@
       else if (target.kind === 'infectedSkeleton' || target.kind === 'skeleton') damageInfectedSkeleton(target, damage, angle);
       else if (target.kind === 'mole') damageMole(target, damage, angle);
       else if (target.kind === 'spider' || target.kind === 'crabock') damageSpider(target, damage, angle);
+      else if (target.kind === 'scorpion') damageScorpion(target, damage, angle);
       else if (target.kind === 'golem') damageGolem(target, damage, angle);
       else if (target.kind === 'prospector') damageProspector(target, damage, angle);
       else damageSlime(target, damage, angle);
@@ -5168,6 +5373,7 @@
       stage13: { kicker: 'Stage 13', subtitle: 'The ancient people appeared to be miners, but something stopped them' },
       stage14: { kicker: 'Stage 14', subtitle: 'The walls here are warmed by an unseen source' },
       stage15: { kicker: 'Stage 15', subtitle: 'The Core is within reach' },
+      stage16: { kicker: 'Stage 16', subtitle: "Don't look up. Keep your eyes on deadly arachnids" },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -5296,6 +5502,7 @@
     if (id === 'stage13' && !levels.stage13) levels.stage13 = buildStage13();
     if (id === 'stage14' && !levels.stage14) levels.stage14 = buildStage14();
     if (id === 'stage15' && !levels.stage15) levels.stage15 = buildStage15();
+    if (id === 'stage16' && !levels.stage16) levels.stage16 = buildStage16();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -5320,6 +5527,7 @@
       slimes.length = 0;
       moles.length = 0;
       spiders.length = 0;
+      scorpions.length = 0;
       golems.length = 0;
       ghosts.length = 0;
       graveDiggers.length = 0;
@@ -5571,6 +5779,8 @@
     if (state.mode !== 'playing') return;
     updateSpiders(dt);
     if (state.mode !== 'playing') return;
+    updateScorpions(dt);
+    if (state.mode !== 'playing') return;
     updateGolemShrine(dt);
     updateGolems(dt);
     if (state.mode !== 'playing') return;
@@ -5754,7 +5964,8 @@
       stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
       stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
       stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-      stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core' }[target];
+      stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core',
+      stage16: 'Emberstone Descent' }[target];
     if (!name) return;
     ctx.save();
     ctx.textAlign = 'center';
@@ -5777,7 +5988,8 @@
       ctx.fillStyle = 'rgba(255, 210, 150, 0.045)';
       ctx.fillRect(x + 3, y + 4 + (h * 12) % 14, 6, 2);
     } else {
-      ctx.fillStyle = level.id === 'stage15' ? (h > 0.5 ? '#4a2a27' : '#3d2321')
+      ctx.fillStyle = level.id === 'stage16' ? (h > 0.5 ? '#3c1f19' : '#301813')
+        : level.id === 'stage15' ? (h > 0.5 ? '#4a2a27' : '#3d2321')
         : level.id === 'stage14' ? (h > 0.5 ? '#413936' : '#37312f')
         : level.id === 'stage13' ? (h > 0.5 ? '#3b3b30' : '#30342a')
         : level.id === 'stage12' && tx >= 40 ? (h > 0.5 ? '#4a4438' : '#403d34')
@@ -6868,6 +7080,65 @@
   }
 
   function drawGolems(ox, oy) {
+    for (const scorpion of scorpions) {
+      if (scorpion.dead) continue;
+      const x = scorpion.x + ox, y = scorpion.y + oy;
+      if (x < -60 || y < -60 || x > W + 60 || y > H + 60) continue;
+      ctx.fillStyle = 'rgba(0,0,0,0.46)';
+      ctx.beginPath(); ctx.ellipse(x + 2, y + 10, 15, 5, 0, 0, TAU); ctx.fill();
+      if (scorpion.tail > 0) {
+        // A tail strike shows its three-tile reach ahead of the scorpion.
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, scorpion.tail / 0.3) * 0.35;
+        ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(scorpion.facing) * 3 * TS, y + Math.sin(scorpion.facing) * 3 * TS);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(scorpion.facing + Math.PI / 2);
+      const step = Math.sin(scorpion.walk) * 1.5;
+      // Eight legs, alternating as it walks.
+      ctx.strokeStyle = '#3d2319'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const ly = -4 + i * 4 + step * (i % 2 ? side : -side);
+          ctx.beginPath(); ctx.moveTo(side * 6, ly); ctx.lineTo(side * 15, ly + 2); ctx.lineTo(side * 18, ly + 8); ctx.stroke();
+        }
+      }
+      // Tail arches over the back and ends in a stinger that flicks on a strike.
+      const flick = scorpion.tail > 0 ? 4 : 0;
+      ctx.strokeStyle = '#5b2a1d'; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.moveTo(0, 8); ctx.quadraticCurveTo(16, 10, 12, 20 + flick); ctx.stroke();
+      ctx.fillStyle = '#ffb347';
+      ctx.beginPath(); ctx.arc(12, 20 + flick, 2.5, 0, TAU); ctx.fill();
+      // Body and glowing segments.
+      ctx.fillStyle = scorpion.flash > 0 ? '#ffd6a0' : '#4b2419';
+      ctx.beginPath(); ctx.ellipse(0, 2, 9, 12, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 120, 50, 0.9)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(-6, -2); ctx.lineTo(6, -2); ctx.moveTo(-6, 5); ctx.lineTo(6, 5); ctx.stroke();
+      // Pincers at the front, raised when they strike.
+      const raise = scorpion.pincer > 0 ? -4 : 0;
+      ctx.fillStyle = '#6a3024';
+      ctx.beginPath(); ctx.ellipse(-12, -14 + raise, 5, 4, -0.5, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(12, -14 + raise, 5, 4, 0.5, 0, TAU); ctx.fill();
+      ctx.restore();
+      if (scorpion.hp < scorpion.maxHp) {
+        const width = 36, pct = clamp(scorpion.hp / scorpion.maxHp, 0, 1), barY = y - 30;
+        ctx.fillStyle = 'rgba(0,0,0,0.72)'; ctx.fillRect(x - width / 2, barY, width, 4);
+        ctx.fillStyle = '#ff8a4c'; ctx.fillRect(x - width / 2, barY, width * pct, 4);
+      }
+      if (Math.hypot(player.x - scorpion.x, player.y - scorpion.y) < 150) {
+        ctx.save(); ctx.textAlign = 'center';
+        ctx.font = '800 10px ui-rounded, system-ui, sans-serif';
+        ctx.shadowColor = '#000'; ctx.shadowBlur = 5;
+        ctx.fillStyle = '#ffd7a0';
+        ctx.fillText('Cinder Scorpion', x, y - (scorpion.hp < scorpion.maxHp ? 38 : 30));
+        ctx.restore();
+      }
+    }
     for (const golem of golems) {
       if (golem.dead) continue;
       const x = golem.x + ox, y = golem.y + oy;
@@ -7411,6 +7682,7 @@
       : level.id === 'stage13' ? 'rgba(8, 11, 6, 0.82)'
       : level.id === 'stage14' ? 'rgba(15, 8, 8, 0.78)'
       : level.id === 'stage15' ? 'rgba(30, 6, 5, 0.8)'
+      : level.id === 'stage16' ? 'rgba(24, 6, 3, 0.84)'
       : level.id === 'stage6' ? 'rgba(3, 12, 10, 0.7)'
       : level.id === 'special' ? 'rgba(3, 9, 13, 0.76)'
       : 'rgba(3, 5, 10, 0.88)';
@@ -8612,6 +8884,7 @@
     levels.stage13 = null;
     levels.stage14 = null;
     levels.stage15 = null;
+    levels.stage16 = null;
     levels.special = null;
 
     for (let i = 0; i < inventory.length; i++) inventory[i] = null;
@@ -8642,6 +8915,7 @@
     slimes.length = 0;
     moles.length = 0;
     spiders.length = 0;
+    scorpions.length = 0;
     golems.length = 0;
     ghosts.length = 0;
     graveDiggers.length = 0;
@@ -8664,6 +8938,7 @@
     state.prospectorsSlain = 0;
     state.spidersSlain = 0;
     state.crabocksSlain = 0;
+    state.scorpionsSlain = 0;
     state.golemsSlain = 0;
     state.ghostsSlain = 0;
     state.graveDiggersSlain = 0;
@@ -8733,13 +9008,14 @@
     el.overProspectors.textContent = String(state.prospectorsSlain);
     if (el.overSpiders) el.overSpiders.textContent = String(state.spidersSlain);
     if (el.overCrabocks) el.overCrabocks.textContent = String(state.crabocksSlain);
+    if (el.overScorpions) el.overScorpions.textContent = String(state.scorpionsSlain);
     if (el.overGolems) el.overGolems.textContent = String(state.golemsSlain);
     if (el.overGhosts) el.overGhosts.textContent = String(state.ghostsSlain);
     if (el.overGraveDiggers) el.overGraveDiggers.textContent = String(state.graveDiggersSlain);
     if (el.overInfectedSkeletons) el.overInfectedSkeletons.textContent = String(state.infectedSkeletonsSlain);
     if (el.overSkeletons) el.overSkeletons.textContent = String(state.skeletonsSlain);
     const enemies = state.slimesSlain + state.molesSlain + state.prospectorsSlain + state.spidersSlain +
-      state.crabocksSlain + state.golemsSlain + state.ghostsSlain + state.graveDiggersSlain + state.infectedSkeletonsSlain + state.skeletonsSlain;
+      state.crabocksSlain + state.scorpionsSlain + state.golemsSlain + state.ghostsSlain + state.graveDiggersSlain + state.infectedSkeletonsSlain + state.skeletonsSlain;
     el.overLine.textContent = enemies === 0
       ? 'The cave creatures got you before you could fight back.'
       : `You defeated ${enemies} cave creature${enemies === 1 ? '' : 's'} before they got you.`;
@@ -8755,6 +9031,7 @@
     slimes.length = 0;
     moles.length = 0;
     spiders.length = 0;
+    scorpions.length = 0;
     golems.length = 0;
     ghosts.length = 0;
     graveDiggers.length = 0;
@@ -8795,8 +9072,8 @@
   // One deliberate browser save, plus portable JSON files. A new run never
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
-  const SAVE_VERSION = 15;
-  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, SAVE_VERSION];
+  const SAVE_VERSION = 16;
+  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
   const LEGACY_NEW_ITEMS = new Set(['cobalt', 'quartz', 'iridium', 'titanium', 'mercury', 'axolotl']);
@@ -8815,27 +9092,28 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, stage15: buildStage15, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
     stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', special: 'your current location',
+    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', special: 'your current location',
   };
   const WARDEN_SAVE_FIELDS = ['x', 'y', 'hp', 'flash', 'phase', 'action', 'timer', 'attackIndex',
     'angle', 'originX', 'originY', 'travel', 'hit', 'spikeCooldown', 'swordX', 'swordY', 'swordReturning',
     'poisonTime', 'poisonProgress'];
   const AREA_TIMERS = ['slimeTimer', 'moleTimer', 'spiderTimer', 'golemTimer', 'prospectorTimer',
     'ghostTimer', 'graveDiggerTimer', 'infectedSkeletonTimer'];
-  const SAVE_STATS = ['oreHauled', 'slimesSlain', 'molesSlain', 'prospectorsSlain', 'spidersSlain', 'crabocksSlain', 'golemsSlain',
+  const SAVE_STATS = ['oreHauled', 'slimesSlain', 'molesSlain', 'prospectorsSlain', 'spidersSlain', 'crabocksSlain', 'scorpionsSlain', 'golemsSlain',
     'ghostsSlain', 'graveDiggersSlain', 'infectedSkeletonsSlain', 'skeletonsSlain'];
   const ENEMY_COMMON = ['x', 'y', 'hp', 'flash', 'attackCd', 'knockX', 'knockY', 'wanderAngle', 'wanderTimer'];
   const ENEMY_FIELDS = {
     slime: [...ENEMY_COMMON, 'hop', 'face', 'hopGround'],
     mole: [...ENEMY_COMMON, 'angle', 'drillSpin'],
     spider: [...ENEMY_COMMON, 'bite', 'facing', 'walk', 'stuckTime'],
+    scorpion: [...ENEMY_COMMON, 'facing', 'walk', 'stuckTime', 'tailCd', 'pincer', 'tail'],
     golem: [...ENEMY_COMMON, 'facing', 'walk', 'stuckTime', 'moved', 'disabled'],
     ghost: [...ENEMY_COMMON, 'bob', 'dashCooldown', 'dashRemaining', 'dashX', 'dashY'],
     graveDigger: [...ENEMY_COMMON, 'facing', 'walk', 'digCooldown', 'digWindup',
@@ -8966,6 +9244,7 @@
         slimes: slimes.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'slime')),
         moles: moles.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'mole')),
         spiders: spiders.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'spider')),
+        scorpions: scorpions.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'scorpion')),
         golems: golems.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'golem')),
         ghosts: ghosts.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'ghost')),
         graveDiggers: graveDiggers.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'graveDigger')),
@@ -9034,6 +9313,9 @@
       const venom = version >= 8 ? saveBoolean(raw.venom) : false;
       if ((crabock && lv.id !== 'stage11') || (venom && (lv.id !== 'stage13' || crabock))) saveError();
       enemy = makeSpider(x, y, crabock, venom);
+    } else if (kind === 'scorpion') {
+      if (lv.id !== 'stage16' || version < 16) saveError();
+      enemy = makeScorpion(x, y);
     } else if (kind === 'ghost') enemy = makeGhost(x, y);
     else if (kind === 'graveDigger') {
       if (!['stage8', 'stage9'].includes(lv.id) || !lv.graves.length) saveError();
@@ -9058,7 +9340,7 @@
       if (magma && version < 15) saveError();
       if ((shrine && (mercury || lv.id !== 'stage12' || !lv.golemShrine)) ||
           (ancient && (lv.id !== 'stage13' || mercury || shrine || magma)) ||
-          (magma && (lv.id !== 'stage15' || mercury || shrine || ancient))) saveError();
+          (magma && (!['stage15', 'stage16'].includes(lv.id) || mercury || shrine || ancient))) saveError();
       const base = mercury ? BALANCE.mercuryGolemHp : BALANCE.golemHp;
       const multiplier = shrine ? BALANCE.shrineGolemMultiplier : 1;
       let armour = legacyArmour;
@@ -9188,11 +9470,12 @@
     }
     lv.tiles = tiles(raw.tiles);
     lv.originalTiles = tiles(raw.originalTiles);
-    // Version 15 gives Steaming Stones a way down. Older saves have no exit
-    // there, so add one: a solid tile becomes a covered stair (mined like the
-    // other exits), and open floor, or a tile already mined, becomes a plain
-    // stair. Nothing standing in the open is ever buried.
-    if (version < 15 && id === 'stage14' && lv.stairsDown) {
+    // Versions 15 and 16 gave Steaming Stones and Journey to the Core their
+    // ways down. Older saves have none there, so add one: a solid tile becomes
+    // a covered stair (mined like the other exits), and open floor, or a tile
+    // already mined, becomes a plain stair. Nothing standing in the open is
+    // ever buried.
+    if (((version < 15 && id === 'stage14') || (version < 16 && id === 'stage15')) && lv.stairsDown) {
       const exit = idx(lv, lv.stairsDown.tx, lv.stairsDown.ty);
       const cover = TILES[lv.tiles[exit]].solid ? exitCoverTile(lv) : STAIRS_DOWN;
       lv.tiles[exit] = lv.originalTiles[exit] = cover;
@@ -9485,6 +9768,7 @@
         ((data.version < 4 && (name === 'ghostsSlain' || name === 'graveDiggersSlain')) ||
           (data.version < 5 && name === 'infectedSkeletonsSlain') ||
           (data.version < 7 && name === 'crabocksSlain') ||
+          (data.version < 16 && name === 'scorpionsSlain') ||
           (data.version < 8 && name === 'skeletonsSlain'))
           ? 0 : saveInteger(stats[name], 0, MAX_SAVED_COUNT)])),
     };
@@ -9556,7 +9840,8 @@
     const savedAreas = saveObject(data.areas), nextLevels = {}, exitLayouts = {};
     if ((data.version < 8 && Object.hasOwn(savedAreas, 'stage13')) ||
         (data.version < 14 && Object.hasOwn(savedAreas, 'stage14')) ||
-        (data.version < 15 && Object.hasOwn(savedAreas, 'stage15'))) saveError();
+        (data.version < 15 && Object.hasOwn(savedAreas, 'stage15')) ||
+        (data.version < 16 && Object.hasOwn(savedAreas, 'stage16'))) saveError();
     for (const id of Object.keys(AREA_BUILDERS)) {
       nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
@@ -9572,10 +9857,10 @@
     const legacyArmour = data.version < 10 ? legacySwordDamageFor(oldSword, oldMercury) :
       (nextEquipment.sword ? TOOL_MATERIALS[ITEMS[nextEquipment.sword.item].material].damage : BALANCE.swordDamage);
     for (const [list, kind] of [['slimes', 'slime'], ['moles', 'mole'], ['spiders', 'spider'],
-      ['golems', 'golem'], ['ghosts', 'ghost'], ['graveDiggers', 'graveDigger'],
+      ['scorpions', 'scorpion'], ['golems', 'golem'], ['ghosts', 'ghost'], ['graveDiggers', 'graveDigger'],
       ['infectedSkeletons', 'infectedSkeleton']]) {
       if ((data.version < 4 && (list === 'ghosts' || list === 'graveDiggers')) ||
-          (data.version < 5 && list === 'infectedSkeletons')) nextEnemies[list] = [];
+          (data.version < 5 && list === 'infectedSkeletons') || (data.version < 16 && list === 'scorpions')) nextEnemies[list] = [];
       else nextEnemies[list] = saveArray(rawEnemies[list], 1024).map((enemy) => restoreEnemy(enemy, kind, lv, data.version, legacyArmour));
     }
     if (nextEnemies.ghosts.length > BALANCE.maxGhosts || nextEnemies.graveDiggers.length > BALANCE.maxGraveDiggers ||
@@ -9667,7 +9952,7 @@
     for (const key of ['coal', 'copper', 'iron', 'silver', 'titanium', 'bauxite', 'selectedOre']) melter[key] = saved.melter[key];
     for (const kind of Object.keys(COINS)) traderUnlocked[kind] = saved.traderUnlocked[kind];
     for (const [list, values] of [[slimes, saved.enemies.slimes], [moles, saved.enemies.moles],
-      [spiders, saved.enemies.spiders], [golems, saved.enemies.golems],
+      [spiders, saved.enemies.spiders], [scorpions, saved.enemies.scorpions], [golems, saved.enemies.golems],
       [ghosts, saved.enemies.ghosts], [graveDiggers, saved.enemies.graveDiggers],
       [infectedSkeletons, saved.enemies.infectedSkeletons]]) {
       list.length = 0;
@@ -10140,6 +10425,8 @@
     slimes,
     moles,
     spiders,
+    scorpions,
+    scorpions,
     golems,
     ghosts,
     graveDiggers,
@@ -10207,6 +10494,9 @@
     spawnSlimeAwayFromPlayer,
     spawnMoleAwayFromPlayer,
     spawnSpiderAwayFromPlayer,
+    spawnScorpionAwayFromPlayer,
+    updateScorpions,
+    damageScorpion,
     spawnGolemAwayFromPlayer,
     spawnGhostAwayFromPlayer,
     spawnGraveDiggerAwayFromPlayer,
@@ -10227,10 +10517,12 @@
     buildStage13,
     buildStage14,
     buildStage15,
+    buildStage16,
     buildSpecialCave,
     makeSlime,
     makeMole,
     makeSpider,
+    makeScorpion,
     makeGolem,
     makeGhost,
     makeGraveDigger,
