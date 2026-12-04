@@ -70,6 +70,8 @@
   const OBSIDIAN = 26;
   const BONE = 27;
   const NICKEL = 28;
+  // Magma pools are walkable, hurt on wade, and are collected with an obsidian pickaxe.
+  const MAGMA = 29;
 
   // hits = pickaxe hits needed with the T1 pickaxe; null means indestructible
   const TILES = {
@@ -100,6 +102,7 @@
     [OBSIDIAN]: { solid: true, hits: 10, hitsByTier: [10, 8, 6], drop: 'obsidian', base: '#312d39' },
     [BONE]: { solid: true, hits: 3, hitsByTier: [3, 2, 1], drop: 'bone', base: '#554b45' },
     [NICKEL]: { solid: true, hits: 6, hitsByTier: [6, 5, 4], drop: 'nickel', base: '#4f5458' },
+    [MAGMA]: { solid: false, magma: true, hits: 3, drop: 'magma', base: '#ff6a1a' },
     [STAIRS_DOWN]: { solid: false },
     [STAIRS_UP]: { solid: false },
   };
@@ -145,6 +148,7 @@
     obsidian: { name: 'Obsidian', color: '#8e7a9a' },
     bone: { name: 'Bone', color: '#e6d8bc' },
     nickel: { name: 'Nickel', color: '#b4babf' },
+    magma: { name: 'Magma', color: '#ff7a2e' },
     liquidSilver: { name: 'Liquid Silver', color: '#e1e8ee', isIngot: true },
     liquidTitanium: { name: 'Liquid Titanium', color: '#b8dde2', isIngot: true },
   };
@@ -232,6 +236,7 @@
     { id: 'stage14', number: '14', name: 'Steaming Stones' },
     { id: 'stage15', number: '15', name: 'Journey to the Core' },
     { id: 'stage16', number: '16', name: 'Emberstone Descent' },
+    { id: 'stage17', number: '17', name: 'Melting Sands' },
   ];
 
   /* -------------------------------------------------------------- balance */
@@ -301,6 +306,8 @@
     ancientGolemHp: 490, ancientGolemMoveLimit: 20 * TS,
     // Magma Golem: sixteen Titanium Sword hits (35 each). It rests after 30 tiles.
     magmaGolemHp: 540, magmaGolemMoveLimit: 30 * TS,
+    // Magma pools: three obsidian-pickaxe hits to collect; wading costs 25 HP per second.
+    magmaPoolHits: 3, magmaWadeDamage: 25,
     // Cinder Scorpion: thirteen Titanium Sword hits (35 each). Pincers hit
     // hard but slowly; the tail is lighter, quicker, and reaches three tiles.
     scorpionHp: 455, scorpionSpeed: 100, scorpionRadius: 12, scorpionDetect: 5 * TS,
@@ -1589,11 +1596,45 @@
     lv.stairsUp = { tx: 6, ty: 6 }; lv.upTarget = 'stage15';
     lv.tiles[idx(lv, 6, 6)] = STAIRS_UP;
     lv.spawn = { x: 6.5 * TS, y: 7.6 * TS };
-    lv.stairsDown = { tx: 76, ty: 25 }; lv.downTarget = null;
+    lv.stairsDown = { tx: 76, ty: 25 }; lv.downTarget = 'stage17';
     lv.tiles[idx(lv, 76, 25)] = STAIRS_DOWN;
     seedOre(lv, 6, 6);
     for (const [tx, ty, phase] of [[12, 9, 0.4], [32, 17, 1.2], [52, 16, 2.0], [30, 38, 0.8],
       [50, 37, 2.4], [67, 22, 1.6], [70, 30, 2.8], [14, 27, 1.0], [8, 37, 2.2]]) {
+      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
+    }
+    return captureOriginalTiles(lv);
+  }
+
+  // Melting Sands: a reddish-brown cavern of magma pools. Wading in a pool burns;
+  // an obsidian pickaxe collects one in three hits. Pools never block a path.
+  function buildStage17() {
+    const lv = makeLevel('stage17', 'Melting Sands', 82, 58, false);
+    carveRect(lv, 4, 4, 12, 9);        // arrival room
+    carveRect(lv, 9, 13, 4, 7);        // passage south from the arrival room
+    carveRect(lv, 4, 20, 16, 14);      // west sand hall
+    carveRect(lv, 20, 22, 8, 4);       // connector
+    carveRect(lv, 28, 12, 26, 22);     // central cavern
+    carveRect(lv, 54, 18, 4, 4);       // east connector
+    carveRect(lv, 58, 14, 18, 20);     // east chamber, with the way down
+    carveRect(lv, 36, 34, 4, 6);       // connector south
+    carveRect(lv, 30, 40, 20, 12);     // south basin
+    lv.stairsUp = { tx: 6, ty: 6 }; lv.upTarget = 'stage16';
+    lv.tiles[idx(lv, 6, 6)] = STAIRS_UP;
+    lv.spawn = { x: 6.5 * TS, y: 7.6 * TS };
+    lv.stairsDown = { tx: 74, ty: 28 }; lv.downTarget = null;
+    lv.tiles[idx(lv, 74, 28)] = STAIRS_DOWN;
+    seedOre(lv, 6, 6);
+    // Two-by-two magma pools, placed only on open floor.
+    for (const [px, py] of [[7, 23], [11, 27], [15, 22], [31, 15], [36, 21], [41, 30], [46, 15],
+      [48, 27], [62, 20], [68, 31], [23, 23], [33, 38], [40, 44], [52, 42], [64, 37], [8, 33]]) {
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        const at = idx(lv, px + dx, py + dy);
+        if (lv.tiles[at] === FLOOR) lv.tiles[at] = MAGMA;
+      }
+    }
+    for (const [tx, ty, phase] of [[13, 10, 0.3], [30, 25, 1.1], [56, 22, 2.2], [44, 36, 0.6],
+      [60, 40, 1.9], [24, 46, 2.7], [6, 30, 1.4]]) {
       if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
     }
     return captureOriginalTiles(lv);
@@ -1883,6 +1924,7 @@
       stage14: [BASALT, GOLD, OBSIDIAN, BONE],
       stage15: [BASALT, OBSIDIAN, NICKEL, BONE],
       stage16: [BASALT, OBSIDIAN, NICKEL, BONE],
+      stage17: [BASALT, OBSIDIAN, NICKEL, BONE],
       special: [STONE, TITANIUM, IRIDIUM, QUARTZ, MERCURY],
     };
     if (guaranteedOres[lv.id]) {
@@ -3058,7 +3100,10 @@
     }
     if (!inBounds(level, tx, ty)) return null;
     const t = level.stalagmites.has(tileKey(tx, ty)) ? STALAGMITE : getTile(tx, ty);
-    if (!TILES[t].solid || TILES[t].hits === null) return null;
+    // Magma pools are not solid, but an obsidian pickaxe can still collect them.
+    if (TILES[t].magma) {
+      if (!equipment.pickaxe || ITEMS[equipment.pickaxe.item].material !== 'obsidian') return null;
+    } else if (!TILES[t].solid || TILES[t].hits === null) return null;
 
     const cx = (tx + 0.5) * TS;
     const cy = (ty + 0.5) * TS;
@@ -3094,6 +3139,17 @@
     return { tx: Math.floor(player.x / TS), ty: Math.floor(player.y / TS) };
   }
 
+  // Standing in a magma pool burns the player continuously, per second.
+  function updateMagmaWade(dt) {
+    if (state.mode !== 'playing') return;
+    const p = playerTile();
+    if (!inBounds(level, p.tx, p.ty) || getTile(p.tx, p.ty) !== MAGMA) return;
+    state.hp = Math.max(0, state.hp - BALANCE.magmaWadeDamage * dt);
+    state.healDelay = BALANCE.healingDelay; state.healProgress = 0;
+    syncVitals();
+    if (state.hp <= 0) die();
+  }
+
   function hitTile() {
     const target = pickaxeTarget();
     if (!target) return;
@@ -3103,7 +3159,7 @@
     const stalagmite = level.stalagmites.has(key);
     const t = stalagmite ? STALAGMITE : getTile(tx, ty);
     const def = TILES[t];
-    const needed = pickaxeHits(def);
+    const needed = def.magma ? BALANCE.magmaPoolHits : pickaxeHits(def);
     const taken = (level.damage.get(key) || 0) + 1;
 
     shake(0.45);
@@ -5383,6 +5439,7 @@
       stage14: { kicker: 'Stage 14', subtitle: 'The walls here are warmed by an unseen source' },
       stage15: { kicker: 'Stage 15', subtitle: 'The Core is within reach' },
       stage16: { kicker: 'Stage 16', subtitle: "Don't look up. Keep your eyes on deadly arachnids" },
+      stage17: { kicker: 'Stage 17', subtitle: 'The sand here is warm, and the pools beneath it are molten' },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -5512,6 +5569,7 @@
     if (id === 'stage14' && !levels.stage14) levels.stage14 = buildStage14();
     if (id === 'stage15' && !levels.stage15) levels.stage15 = buildStage15();
     if (id === 'stage16' && !levels.stage16) levels.stage16 = buildStage16();
+    if (id === 'stage17' && !levels.stage17) levels.stage17 = buildStage17();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -5767,6 +5825,7 @@
     // Run recovery before enemy attacks so a hit later in this frame starts a
     // full four-second wait, rather than immediately subtracting this frame.
     updateNaturalHealing(dt);
+    updateMagmaWade(dt);
     if (state.voidPowerTime > 0 || state.voidPowerCooldown > 0) {
       state.voidPowerTime = Math.max(0, state.voidPowerTime - dt);
       state.voidPowerCooldown = Math.max(0, state.voidPowerCooldown - dt);
@@ -5951,6 +6010,8 @@
           drawFloor(x, y, tx, ty, h);
           if (t === WET) drawWetFloor(x, y, tx, ty, h);
           if (level.stalagmites.has(tileKey(tx, ty))) drawStalagmite(x, y, tx, ty);
+        } else if (t === MAGMA) {
+          drawMagmaPool(x, y, h);
         } else if (t === STAIRS_DOWN || t === STAIRS_UP) {
           drawFloor(x, y, tx, ty, h);
           drawStairs(x, y, t === STAIRS_DOWN);
@@ -5974,7 +6035,7 @@
       stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
       stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
       stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core',
-      stage16: 'Emberstone Descent' }[target];
+      stage16: 'Emberstone Descent', stage17: 'Melting Sands' }[target];
     if (!name) return;
     ctx.save();
     ctx.textAlign = 'center';
@@ -5983,6 +6044,18 @@
     ctx.shadowColor = '#000';
     ctx.shadowBlur = 5;
     ctx.fillText(name, x + TS / 2, y + TS + 13);
+    ctx.restore();
+  }
+
+  // A glowing pool of molten rock with a dark crust that breaks along the edges.
+  function drawMagmaPool(x, y, h) {
+    ctx.save();
+    ctx.fillStyle = '#7a2412'; ctx.fillRect(x, y, TS, TS);
+    ctx.fillStyle = '#ff6a1a'; ctx.fillRect(x + 2, y + 2, TS - 4, TS - 4);
+    ctx.fillStyle = '#ffb347';
+    ctx.beginPath(); ctx.arc(x + 10 + (h * 9) % 10, y + 12 + (h * 7) % 8, 4, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ffe2a0';
+    ctx.beginPath(); ctx.arc(x + 9 + (h * 9) % 10, y + 11 + (h * 7) % 8, 1.6, 0, TAU); ctx.fill();
     ctx.restore();
   }
 
@@ -5997,7 +6070,8 @@
       ctx.fillStyle = 'rgba(255, 210, 150, 0.045)';
       ctx.fillRect(x + 3, y + 4 + (h * 12) % 14, 6, 2);
     } else {
-      ctx.fillStyle = level.id === 'stage16' ? (h > 0.5 ? '#3c1f19' : '#301813')
+      ctx.fillStyle = level.id === 'stage17' ? (h > 0.5 ? '#5a3224' : '#4a291d')
+        : level.id === 'stage16' ? (h > 0.5 ? '#3c1f19' : '#301813')
         : level.id === 'stage15' ? (h > 0.5 ? '#4a2a27' : '#3d2321')
         : level.id === 'stage14' ? (h > 0.5 ? '#413936' : '#37312f')
         : level.id === 'stage13' ? (h > 0.5 ? '#3b3b30' : '#30342a')
@@ -7692,6 +7766,7 @@
       : level.id === 'stage14' ? 'rgba(15, 8, 8, 0.78)'
       : level.id === 'stage15' ? 'rgba(30, 6, 5, 0.8)'
       : level.id === 'stage16' ? 'rgba(24, 6, 3, 0.84)'
+      : level.id === 'stage17' ? 'rgba(38, 16, 8, 0.82)'
       : level.id === 'stage6' ? 'rgba(3, 12, 10, 0.7)'
       : level.id === 'special' ? 'rgba(3, 9, 13, 0.76)'
       : 'rgba(3, 5, 10, 0.88)';
@@ -8915,6 +8990,7 @@
     levels.stage14 = null;
     levels.stage15 = null;
     levels.stage16 = null;
+    levels.stage17 = null;
     levels.special = null;
 
     for (let i = 0; i < inventory.length; i++) inventory[i] = null;
@@ -9102,8 +9178,8 @@
   // One deliberate browser save, plus portable JSON files. A new run never
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
-  const SAVE_VERSION = 16;
-  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, SAVE_VERSION];
+  const SAVE_VERSION = 17;
+  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
   const SAVE_SLOT_COUNT = 3;
@@ -9125,14 +9201,14 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
     stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', special: 'your current location',
+    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', stage17: 'Melting Sands', special: 'your current location',
   };
   const WARDEN_SAVE_FIELDS = ['x', 'y', 'hp', 'flash', 'phase', 'action', 'timer', 'attackIndex',
     'angle', 'originX', 'originY', 'travel', 'hit', 'spikeCooldown', 'swordX', 'swordY', 'swordReturning',
@@ -9450,7 +9526,7 @@
   function restorePickup(raw, lv, version) {
     saveObject(raw);
     if (typeof raw.item !== 'string' || !Object.hasOwn(ITEMS, raw.item) || ITEMS[raw.item].isTool ||
-        (version < 14 && ['obsidian', 'bone'].includes(raw.item)) || (version < 15 && raw.item === 'nickel')) saveError();
+        (version < 14 && ['obsidian', 'bone'].includes(raw.item)) || (version < 15 && raw.item === 'nickel') || (version < 17 && raw.item === 'magma')) saveError();
     if (!['ground', 'flying'].includes(raw.phase) || !['other', 'mining', 'melter', 'prospector', 'golem'].includes(raw.source)) saveError();
     const p = {
       item: raw.item, count: saveInteger(raw.count, 1, MAX_SAVED_COUNT),
@@ -9482,7 +9558,7 @@
       for (const t of values) {
         if (!Number.isInteger(t) || !Object.hasOwn(TILES, t) || t === STALAGMITE ||
             (version < 9 && t === BASALT) || (version < 14 && (t === OBSIDIAN || t === BONE)) ||
-            (version < 15 && t === NICKEL)) saveError();
+            (version < 15 && t === NICKEL) || (version < 17 && t === MAGMA)) saveError();
       }
       if (!legacyHome) return Uint8Array.from(values);
       // Expand an authentic old Home without scaling coordinates. Its old
@@ -9819,7 +9895,7 @@
       saveObject(cell);
       if (typeof cell.item !== 'string' || !Object.hasOwn(ITEMS, cell.item) ||
           (data.version < 14 && ['obsidian', 'bone', 'obsidianPickaxe', 'boneDagger'].includes(cell.item)) ||
-          (data.version < 15 && cell.item === 'nickel')) saveError();
+          (data.version < 15 && cell.item === 'nickel') || (data.version < 17 && cell.item === 'magma')) saveError();
       const def = ITEMS[cell.item];
       if (def.isTool) {
         if (data.version < 10 || (expectedKind && def.kind !== expectedKind) || saveInteger(cell.count, 1, 1) !== 1) saveError();
@@ -9850,7 +9926,7 @@
         (data.version < 5 && STAGE9_ITEMS.has(item)) || (data.version < 6 && STAGE10_ITEMS.has(item)) ||
         (data.version < 7 && CAVERN_TEMPLE_ITEMS.has(item)) || (data.version < 9 && item === 'basalt') ||
         (data.version < 10 && ['liquidSilver', 'liquidTitanium'].includes(item)) ||
-        (data.version < 14 && ['obsidian', 'bone'].includes(item)) || (data.version < 15 && item === 'nickel')) && !Object.hasOwn(rawStorage, item)
+        (data.version < 14 && ['obsidian', 'bone'].includes(item)) || (data.version < 15 && item === 'nickel') || (data.version < 17 && item === 'magma')) && !Object.hasOwn(rawStorage, item)
         ? 0 : saveInteger(rawStorage[item], 0, MAX_SAVED_COUNT)]));
     const hasMercury = nextStorage.mercury > 0 || nextInventory.some((cell) =>
       cell && (cell.item === 'mercury' || (ITEMS[cell.item].isTool && cell.mercury))) ||
@@ -9874,7 +9950,8 @@
     if ((data.version < 8 && Object.hasOwn(savedAreas, 'stage13')) ||
         (data.version < 14 && Object.hasOwn(savedAreas, 'stage14')) ||
         (data.version < 15 && Object.hasOwn(savedAreas, 'stage15')) ||
-        (data.version < 16 && Object.hasOwn(savedAreas, 'stage16'))) saveError();
+        (data.version < 16 && Object.hasOwn(savedAreas, 'stage16')) ||
+        (data.version < 17 && Object.hasOwn(savedAreas, 'stage17'))) saveError();
     for (const id of Object.keys(AREA_BUILDERS)) {
       nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
@@ -10638,7 +10715,7 @@
     ITEMS,
     FLOOR, WALL, STONE, COAL, COPPER, IRON, GOLD, SILVER, STALAGMITE, BAUXITE,
     WET, COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, DARKSTONE, BLACK_AMETHYST,
-    AMETHYST, MOSSY_STONE, DIAMOND, BASALT, OBSIDIAN, BONE, NICKEL, STAIRS_DOWN, STAIRS_UP,
+    AMETHYST, MOSSY_STONE, DIAMOND, BASALT, OBSIDIAN, BONE, NICKEL, MAGMA, STAIRS_DOWN, STAIRS_UP,
     get level() { return level; },
     levels,
     getTile,
@@ -10714,6 +10791,10 @@
     buildStage14,
     buildStage15,
     buildStage16,
+    buildStage17,
+    hitTile,
+    updateMagmaWade,
+    playerTile,
     buildSpecialCave,
     makeSlime,
     makeMole,
