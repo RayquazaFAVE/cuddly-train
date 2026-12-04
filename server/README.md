@@ -46,7 +46,7 @@ keeps its data permanently.
 
 ### Already set up? Update for cloud saves
 
-1. In the D1 **Console**, paste the whole of [`schema.sql`](schema.sql) and **Execute**.
+1. In the D1 **Console**, paste the whole of [`slots-migration.sql`](slots-migration.sql) and **Execute**. (For a brand-new database, paste [`schema.sql`](schema.sql) instead.)
    It only adds the new `saves` table; existing accounts are untouched.
 2. Open the Worker → **Edit code**, replace everything with [`worker.mjs`](worker.mjs),
    and **Deploy**.

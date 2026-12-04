@@ -1,4 +1,4 @@
--- Mining Simulator accounts — Cloudflare D1 schema.
+-- Mining Simulator accounts - Cloudflare D1 schema.
 -- Paste this whole file into the D1 console (server/README.md, step 4).
 
 CREATE TABLE IF NOT EXISTS accounts (
