@@ -8208,3 +8208,20 @@ test('a version-15 save loads with no scorpions and keeps its Magma Golems', () 
   assert.equal(old.game.golems.filter((x) => x.magma).length, 1);
   assert.equal(old.game.state.scorpionsSlain, 0);
 });
+
+test('a Cinder Scorpion reinvigorates a disabled Magma Golem in its tail reach', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage15'); g.enterLevel('stage16'); suppressNewEnemySpawns(g.level);
+  g.golems.length = 0; g.scorpions.length = 0;
+  // Keep the player far away so the scorpion's only target is the golem.
+  g.player.x = 4 * 32; g.player.y = 50 * 32;
+  const scorpion = g.makeScorpion(30 * 32, 30 * 32);
+  // Pin the wander so the scorpion keeps facing the golem.
+  scorpion.wanderTimer = 99; scorpion.wanderAngle = 0; scorpion.facing = 0; g.scorpions.push(scorpion);
+  const golem = g.makeGolem(30 * 32 + 2 * 32, 30 * 32, false, 0, false, false, true);
+  golem.disabled = 2.5; golem.moved = 30 * 32; g.golems.push(golem);
+  g.updateScorpions(0.01);
+  assert.equal(golem.disabled, 0, 'the rest ends at once');
+  assert.equal(golem.moved, 0, 'it starts a fresh walk');
+  assert.ok(golem.hp < 540, 'the tail strike damages the golem');
+});

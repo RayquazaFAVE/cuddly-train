@@ -3917,6 +3917,13 @@
       hurtPlayer(BALANCE.scorpionTailDamage, aim(player), false, BALANCE.scorpionHitInvulnerability);
       return;
     }
+    const golem = golems.find((g) => g.magma && !g.dead && g.disabled > 0 && inTailReach(scorpion, g));
+    if (!golem) return;
+    scorpion.tailCd = BALANCE.scorpionTailEvery; scorpion.tail = 0.3;
+    damageGolem(golem, BALANCE.scorpionTailDamage, aim(golem));
+    if (golem.dead) return;
+    golem.disabled = 0; golem.moved = 0;
+    burst(golem.x, golem.y, 6, ['#ffb347', '#ff6a3d'], 90, 0.3, 0.08);
   }
 
   function damageScorpion(scorpion, amount, angle, poison = false) {
