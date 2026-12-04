@@ -517,6 +517,8 @@
     importSaveMenu: document.getElementById('import-save-menu'),
     importSavePause: document.getElementById('import-save-pause'),
     saveExit: document.getElementById('save-exit'),
+    saveSlots: document.getElementById('save-slots'),
+    pauseSlot: document.getElementById('pause-slot'),
     exportSave: document.getElementById('export-save'),
     saveFile: document.getElementById('save-file'),
     menuSaveStatus: document.getElementById('menu-save-status'),
@@ -8056,7 +8058,7 @@
   // Cloud save cache for the signed-in account: { text, savedAt } or null.
   // cloudSaveOwner records whose save it is, so a sign-out or a different
   // account never shows the previous player's save.
-  let cloudSave = null;
+  let cloudSlots = [null, null, null]; // per slot: { text, savedAt } or null
   let cloudSaveOwner = null;
   let continueBusy = false;
   let saveExitBusy = false;
@@ -8623,30 +8625,26 @@
     return `${total}s`;
   }
 
-  function browserSaveSummary() {
-    let text = null;
-    try {
-      text = browserSaveText();
-    } catch (err) {
-      text = null;
-    }
-    return summarizeSaveText(text);
-  }
-
   function usesCloudSaves() {
     return !!(account && account.cloud);
   }
 
-  // The save the title screen and profile should show: the account's cloud
-  // save when signed in with a cloud account, otherwise this browser's slot.
-  function currentSaveText() {
-    if (usesCloudSaves()) return cloudSave ? cloudSave.text : null;
-    return browserSaveText();
+  // What a slot holds for the player right now: the account's cached cloud slot
+  // when signed in with a cloud account, otherwise this browser's slot.
+  function slotText(slot) {
+    if (usesCloudSaves()) {
+      const entry = cloudSlots[slot - 1];
+      return entry ? entry.text : null;
+    }
+    try {
+      return browserSlotText(slot);
+    } catch (err) {
+      return null;
+    }
   }
 
-  function activeSaveSummary() {
-    if (!usesCloudSaves()) return browserSaveSummary();
-    return summarizeSaveText(cloudSave ? cloudSave.text : null);
+  function slotSummary(slot) {
+    return summarizeSaveText(slotText(slot));
   }
 
   function summarizeSaveText(text) {
@@ -8674,86 +8672,110 @@
     return button;
   }
 
-  function renderProfileSaves() {
-    const host = el.profileSaves;
+  // One card per slot. The title screen (mode 'title') also turns each slot
+  // into a target while a save file is waiting to be stored.
+  function renderSaveSlots(host, mode) {
     if (!host) return;
     host.innerHTML = '';
-    saveDeleteArmed = false;
-    const summary = activeSaveSummary();
-    if (!summary.exists) {
-      const empty = document.createElement('p');
-      empty.className = 'profile-empty';
-      empty.textContent = usesCloudSaves()
-        ? 'No save on your account yet. Pause a run and choose Save and Exit.'
-        : 'No save file in this browser yet. Pause a run and choose Save and Exit.';
-      host.appendChild(empty);
-      return;
+    const importing = mode === 'title' && pendingImport !== null;
+    const report = (message, isError = false) => (mode === 'profile'
+      ? setProfileMessage(message, isError)
+      : setSaveStatus(el.menuSaveStatus, message, isError));
+    for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
+      const summary = slotSummary(slot);
+      const card = document.createElement('div');
+      card.className = 'save-card save-slot';
+      if (!summary.exists && !importing) {
+        // An empty slot is one line of text: nothing to continue or download.
+        card.classList.add('is-empty');
+        card.textContent = `Slot ${slot} · No save file yet. Pause a run and choose Save and Exit to fill it.`;
+        host.appendChild(card);
+        continue;
+      }
+      const info = document.createElement('div');
+      info.className = 'save-card-info';
+      const title = document.createElement('strong');
+      title.textContent = summary.exists ? `Slot ${slot} · ${summary.area}` : `Slot ${slot} · Empty`;
+      const meta = document.createElement('span');
+      meta.className = 'save-card-meta';
+      if (summary.damaged) meta.textContent = 'This save cannot be read here.';
+      else meta.textContent = `${summary.savedAt ? new Date(summary.savedAt).toLocaleString() : 'Unknown date'} · ${formatPlaytime(summary.seconds)} played`;
+      info.appendChild(title);
+      info.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'save-card-actions';
+      if (importing) {
+        const put = saveCardButton(summary.exists ? 'Replace with file' : 'Put file here', 'put');
+        put.addEventListener('click', () => putPendingImport(slot));
+        actions.appendChild(put);
+      } else if (summary.exists) {
+        const load = saveCardButton('Continue', 'load');
+        load.disabled = summary.damaged;
+        load.addEventListener('click', () => {
+          if (mode === 'profile') closeProfile();
+          continueSave(slot);
+        });
+        const download = saveCardButton('Download', 'download');
+        download.disabled = summary.damaged;
+        download.addEventListener('click', () => {
+          try {
+            downloadSaveText(summary.text);
+            report('Save file download started.');
+          } catch (err) {
+            report(`Could not download the save. ${err.message}`, true);
+          }
+        });
+        const remove = saveCardButton('Delete', 'delete', 'save-card-danger');
+        if (slotDeleteArmed === slot) {
+          remove.textContent = 'Confirm delete';
+          remove.classList.add('is-armed');
+        }
+        remove.addEventListener('click', () => {
+          if (slotDeleteArmed !== slot) {
+            // Arm in place. Another slot's armed button cannot delete anything,
+            // because the armed slot is checked on every click.
+            slotDeleteArmed = slot;
+            remove.textContent = 'Confirm delete';
+            remove.classList.add('is-armed');
+            report(`Click again to delete Slot ${slot}.`);
+            return;
+          }
+          slotDeleteArmed = null;
+          const finish = () => {
+            refreshSaveMenu();
+            if (profileVisible()) renderProfileSaves();
+            report(`Slot ${slot} deleted.`);
+          };
+          try {
+            const pending = deleteSlot(slot);
+            if (pending) pending.then(finish, (err) => report(`Could not delete the save. ${err.message}`, true));
+            else finish();
+          } catch (err) {
+            report(`Could not delete the save. ${err.message}`, true);
+          }
+        });
+        actions.appendChild(load);
+        actions.appendChild(download);
+        actions.appendChild(remove);
+      }
+      card.appendChild(info);
+      card.appendChild(actions);
+      host.appendChild(card);
     }
-
-    const card = document.createElement('div');
-    card.className = 'save-card';
-
-    const info = document.createElement('div');
-    info.className = 'save-card-info';
-    const title = document.createElement('strong');
-    title.textContent = summary.area;
-    const meta = document.createElement('span');
-    meta.className = 'save-card-meta';
-    meta.textContent = summary.damaged
-      ? 'This save cannot be read here.'
-      : `${summary.savedAt ? new Date(summary.savedAt).toLocaleString() : 'Unknown date'} · ${formatPlaytime(summary.seconds)} played`;
-    info.appendChild(title);
-    info.appendChild(meta);
-
-    const actions = document.createElement('div');
-    actions.className = 'save-card-actions';
-
-    const load = saveCardButton('Continue', 'load');
-    load.disabled = summary.damaged;
-    load.addEventListener('click', () => {
-      closeProfile();
-      continueSave();
-    });
-
-    const download = saveCardButton('Download', 'download');
-    download.disabled = summary.damaged;
-    download.addEventListener('click', () => {
-      try {
-        downloadSaveText(summary.text);
-        setProfileMessage('Save file download started.', false);
-      } catch (err) {
-        setProfileMessage(`Could not download the save. ${err.message}`, true);
-      }
-    });
-
-    const remove = saveCardButton('Delete', 'delete', 'save-card-danger');
-    // Cloud saves are kept on the account until the next Save and Exit.
-    remove.classList.toggle('is-hidden', usesCloudSaves());
-    remove.addEventListener('click', () => {
-      if (!saveDeleteArmed) {
-        saveDeleteArmed = true;
-        remove.textContent = 'Confirm delete';
-        remove.classList.add('is-armed');
-        setProfileMessage('Click again to delete the browser save.', false);
-        return;
-      }
-      try {
-        if (window.localStorage) window.localStorage.removeItem(SAVE_KEY);
-        browserSaveForRun = null;
+    if (importing) {
+      const cancel = saveCardButton('Cancel file', 'cancel', 'btn-quiet');
+      cancel.addEventListener('click', () => {
+        pendingImport = null;
         refreshSaveMenu();
-        renderProfileSaves();
-        setProfileMessage('Browser save deleted.', false);
-      } catch (err) {
-        setProfileMessage(`Could not delete the save. ${err.message}`, true);
-      }
-    });
+        setSaveStatus(el.menuSaveStatus, 'The save file was not stored.');
+      });
+      host.appendChild(cancel);
+    }
+  }
 
-    actions.appendChild(load);
-    actions.appendChild(download);
-    actions.appendChild(remove);
-    card.appendChild(info);
-    card.appendChild(actions);
-    host.appendChild(card);
+  function renderProfileSaves() {
+    renderSaveSlots(el.profileSaves, 'profile');
   }
 
   function refreshProfile() {
@@ -8872,7 +8894,8 @@
     clearTouchMove();
     resumedStage13Exit = false;
     saveLoadRevision++;
-    browserSaveForRun = null;
+    runSave = null;
+    pendingImport = null;
     Sound.init();
 
     levels.home = buildHome();
@@ -8981,7 +9004,7 @@
     // Ignore focus blips in the first moment of a run, but allow a deliberate
     // pause from the button or Escape immediately.
     if (!force && state.time < 1) return;
-    state.mode = 'paused';
+    state.mode = 'paused'; refreshPauseSlotOptions(true);
     keys.clear();
     clearTouchMove();
     stage.classList.remove('is-playing');
@@ -9083,6 +9106,7 @@
   const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
+  const SAVE_SLOT_COUNT = 3;
   const LEGACY_NEW_ITEMS = new Set(['cobalt', 'quartz', 'iridium', 'titanium', 'mercury', 'axolotl']);
   const STAGE8_ITEMS = new Set(['ruby', 'polishedCobalt', 'polishedQuartz', 'polishedIridium', 'polishedRuby', 'polishedCalcite']);
   const STAGE9_ITEMS = new Set(['sapphire', 'darkstone', 'polishedSapphire']);
@@ -9091,7 +9115,9 @@
   const MAX_SAVE_SIZE = 2 * 1024 * 1024;
   const MAX_SAVED_COUNT = 1000000000;
   let saveLoadRevision = 0; // invalidate file reads if the player resumes or starts another run
-  let browserSaveForRun = null; // last slot loaded/saved by this run, for safe replacement
+  let runSave = null; // { slot, text }: the slot this run was loaded from or last saved to
+  let pendingImport = null; // save file text waiting for a slot on the title screen
+  let slotDeleteArmed = null;
   let pendingSaveConfirmation = null;
   let pendingFileSelection = null;
   const AREA_BUILDERS = {
@@ -9949,7 +9975,7 @@
     cancelSaveConfirmation(false);
     clearTouchMove();
     saveLoadRevision++;
-    browserSaveForRun = null;
+    runSave = null;
     for (const id of Object.keys(AREA_BUILDERS)) levels[id] = saved.levels[id];
     level = levels[saved.currentLevel];
     warden = saved.warden;
@@ -9996,7 +10022,7 @@
     camera.y = worldHeight > H ? clamp(player.y, H / 2, worldHeight - H / 2) : worldHeight / 2;
     pointer.down = false; pointer.inside = false;
     keys.clear();
-    state.mode = 'paused';
+    state.mode = 'paused'; refreshPauseSlotOptions(true);
     state.openStation = null;
     el.menu.classList.add('is-hidden');
     closeHomeOverlays();
@@ -10020,82 +10046,344 @@
     return true;
   }
 
-  function browserSaveText() {
+  // Browser slots: slot 1 keeps the original storage key, so existing saves stay put.
+  function slotKey(slot) {
+    return slot === 1 ? SAVE_KEY : `${SAVE_KEY}.slot${slot}`;
+  }
+
+  function browserSlotText(slot) {
     if (!window.localStorage) throw new Error('Browser storage is unavailable. Download a save file instead.');
-    return window.localStorage.getItem(SAVE_KEY);
+    return window.localStorage.getItem(slotKey(slot));
+  }
+
+  // The slot a new Save and Exit should use: the one this run came from, else
+  // the first empty slot.
+  function defaultSaveSlot() {
+    if (runSave) return runSave.slot;
+    for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
+      if (!slotSummary(slot).exists) return slot;
+    }
+    return 1;
+  }
+
+  function refreshPauseSlotOptions(reset = false) {
+    const select = el.pauseSlot;
+    if (!select) return;
+    const keep = reset ? defaultSaveSlot() : (Number(select.value) || defaultSaveSlot());
+    select.innerHTML = '';
+    for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
+      const summary = slotSummary(slot);
+      const option = document.createElement('option');
+      option.value = String(slot);
+      if (summary.damaged) option.textContent = `Slot ${slot} · unreadable (replaces)`;
+      else if (summary.exists) option.textContent = `Slot ${slot} · ${summary.area} (replaces)`;
+      else option.textContent = `Slot ${slot} · empty`;
+      select.appendChild(option);
+    }
+    select.value = String(keep);
   }
 
   function refreshSaveMenu() {
-    let text = null, message = 'Pause your game to save your progress.', error = false;
     const cloud = usesCloudSaves();
-    try {
-      text = currentSaveText();
-      if (text) {
-        if (text.length > MAX_SAVE_SIZE) throw new Error('The browser save is too large.');
-        const header = JSON.parse(text);
-        if (!header || header.format !== SAVE_FORMAT || !SUPPORTED_SAVE_VERSIONS.includes(header.version) ||
-            !Object.hasOwn(AREA_NAMES, header.currentLevel) || typeof header.savedAt !== 'string' ||
-            !Number.isFinite(Date.parse(header.savedAt))) throw new Error('The browser save cannot be read.');
-        const when = `${AREA_NAMES[header.currentLevel]} · ${new Date(header.savedAt).toLocaleString()}`;
-        message = cloud ? `Saved on your account in ${when}` : `Saved in ${when}`;
-      }
-    } catch (err) {
-      text = null;
+    let latest = null, damaged = false, filled = false;
+    for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
+      const summary = slotSummary(slot);
+      if (!summary.exists) continue;
+      filled = true;
+      if (summary.damaged) { damaged = true; continue; }
+      if (!latest || (summary.savedAt || 0) > (latest.summary.savedAt || 0)) latest = { slot, summary };
+    }
+    let message = 'Pause your game to save your progress.', error = false;
+    if (latest) {
+      const when = `${latest.summary.area} · Slot ${latest.slot} · ${latest.summary.savedAt ? new Date(latest.summary.savedAt).toLocaleString() : 'Unknown date'}`;
+      message = cloud ? `Saved on your account in ${when}` : `Saved in ${when}`;
+    } else if (damaged) {
       message = cloud
         ? 'Your account save could not be read. Start a new game or load a backup file.'
         : 'Browser save unavailable or damaged. Load a backup file or start a new game.';
       error = true;
     }
-    const hasSave = !!text;
-    el.continueSave.classList.toggle('is-hidden', !hasSave);
-    el.continueSave.disabled = !hasSave;
-    el.play.classList.toggle('btn-quiet', hasSave);
-    el.play.textContent = hasSave ? 'New game' : 'Enter the base';
+    el.continueSave.dataset.slot = latest ? String(latest.slot) : '';
+    el.continueSave.classList.toggle('is-hidden', !latest);
+    el.continueSave.disabled = !latest;
+    el.play.classList.toggle('btn-quiet', !!latest);
+    el.play.textContent = latest ? 'New game' : 'Enter the base';
     setSaveStatus(el.menuSaveStatus, message, error);
+    if (el.saveSlots) el.saveSlots.classList.toggle('is-hidden', !(filled || pendingImport !== null));
+    renderSaveSlots(el.saveSlots, 'title');
+    refreshPauseSlotOptions();
   }
 
-  function writeBrowserSave(text, revision, mode) {
+  // Writes one slot: a cloud slot on the account, or a browser slot.
+  async function writeSlot(slot, text) {
+    if (usesCloudSaves()) {
+      const saved = await cloudRequest('/save', { method: 'PUT', body: { text, slot } });
+      cloudSlots[slot - 1] = { text, savedAt: saved.save.savedAt };
+      return;
+    }
+    if (!window.localStorage) throw new Error('Storage unavailable.');
+    window.localStorage.setItem(slotKey(slot), text);
+  }
+
+  function applyCloudSlots(saves) {
+    cloudSlots = Array.from({ length: SAVE_SLOT_COUNT }, (_, i) => {
+      const entry = Array.isArray(saves) ? saves[i] : null;
+      return entry && typeof entry.text === 'string' ? { text: entry.text, savedAt: entry.savedAt } : null;
+    });
+  }
+
+  // The slot's current text, read fresh from the server for cloud accounts so a
+  // save made on another device is never replaced without asking.
+  async function freshSlotText(slot) {
+    if (!usesCloudSaves()) return slotText(slot);
+    const data = await cloudRequest('/saves');
+    applyCloudSlots(data.saves);
+    return cloudSlots[slot - 1] ? cloudSlots[slot - 1].text : null;
+  }
+
+  // Stores text in a slot. A different save already there is replaced only
+  // after the player confirms. Resolves true once the slot holds the text.
+  async function putInSlot(slot, text, status, returnFocus) {
+    const write = async () => {
+      try {
+        await writeSlot(slot, text);
+        return true;
+      } catch (err) {
+        const reason = err.status === 401
+          ? 'Your sign-in on this device has expired. Sign in again; your run is still here.'
+          : err.message;
+        const who = usesCloudSaves() ? 'Could not save to your account.' : `Could not save to Slot ${slot}.`;
+        setSaveStatus(status, `${who} ${reason} The old save was kept.`, true);
+        return false;
+      }
+    };
+    let existing;
+    try {
+      existing = await freshSlotText(slot);
+    } catch (err) {
+      const who = usesCloudSaves() ? 'Could not save to your account.' : `Could not check Slot ${slot}.`;
+      setSaveStatus(status, `${who} ${err.message} Your run is still here, so try again.`, true);
+      return false;
+    }
+    if (!existing || (runSave && runSave.slot === slot && runSave.text === existing)) return write();
+    return new Promise((resolve) => {
+      requestSaveConfirmation(`Replace Slot ${slot}?`,
+        `Slot ${slot} already holds a different save. Replacing it cannot be undone.`, 'Replace save',
+        () => { write().then(resolve); }, returnFocus,
+        () => { setSaveStatus(status, `Slot ${slot} was not changed.`); resolve(false); });
+    });
+  }
+
+  // Browser slots are removed at once (returns null). Cloud slots return a promise.
+  function deleteSlot(slot) {
+    const forget = () => { if (runSave && runSave.slot === slot) runSave = null; };
+    if (usesCloudSaves()) {
+      return cloudRequest(`/save?slot=${slot}`, { method: 'DELETE' }).then(() => {
+        cloudSlots[slot - 1] = null;
+        forget();
+      });
+    }
+    if (!window.localStorage) throw new Error('Browser storage is unavailable.');
+    window.localStorage.removeItem(slotKey(slot));
+    forget();
+    return null;
+  }
+
+  // Keep the cached cloud slots in step with whoever is signed in right now.
+  function syncCloudSaveCache() {
+    const owner = usesCloudSaves() ? account.id : null;
+    if (owner === cloudSaveOwner) return;
+    cloudSaveOwner = owner;
+    cloudSlots = [null, null, null];
+    refreshSaveMenu();
+    if (owner) loadCloudSaveCache(owner);
+  }
+
+  async function loadCloudSaveCache(owner) {
+    try {
+      const data = await cloudRequest('/saves');
+      if (cloudSaveOwner !== owner) return; // signed out or switched while waiting
+      applyCloudSlots(data.saves);
+    } catch (err) {
+      // Offline: leave the cache empty and try again on the next account refresh.
+      if (cloudSaveOwner === owner) cloudSaveOwner = null;
+    }
+    refreshSaveMenu();
+    if (profileVisible()) refreshProfile();
+  }
+
+  function loadBrowserSlot(slot) {
+    try {
+      const text = browserSlotText(slot);
+      if (!text) throw new Error(`Slot ${slot} is empty.`);
+      loadSaveText(text);
+      runSave = { slot, text };
+      setSaveStatus(el.pauseSaveStatus, 'Browser save loaded. Press Keep going when ready.');
+      return true;
+    } catch (err) {
+      setSaveStatus(el.menuSaveStatus, `Could not load the browser save. ${err.message}`, true);
+      return false;
+    }
+  }
+
+  // Continue a slot on the title screen. Cloud accounts fetch every slot first,
+  // so a save made on another device shows up here.
+  async function continueSave(slot) {
+    const chosen = Number(slot) || Number(el.continueSave.dataset.slot) || 1;
+    pendingImport = null;
+    if (!usesCloudSaves()) return loadBrowserSlot(chosen);
+    if (continueBusy) return false;
+    continueBusy = true;
+    try {
+      const data = await cloudRequest('/saves');
+      if (state.mode !== 'menu') return false; // the player moved on while waiting
+      applyCloudSlots(data.saves);
+      const entry = cloudSlots[chosen - 1];
+      if (!entry) {
+        refreshSaveMenu();
+        setSaveStatus(el.menuSaveStatus, `Slot ${chosen} is empty.`, true);
+        return false;
+      }
+      loadSaveText(entry.text);
+      runSave = { slot: chosen, text: entry.text };
+      setSaveStatus(el.pauseSaveStatus, 'Save loaded. Press Keep going when ready.');
+      return true;
+    } catch (err) {
+      setSaveStatus(el.menuSaveStatus, `Could not load your account save. ${err.message}`, true);
+      return false;
+    } finally {
+      continueBusy = false;
+    }
+  }
+
+  // A file chosen on the title screen goes into the slot the player picks.
+  async function putPendingImport(slot) {
+    const text = pendingImport;
+    if (!text) return false;
+    if (!account) {
+      setSaveStatus(el.menuSaveStatus, 'Sign in first to store a save file in a slot.', true);
+      return false;
+    }
+    if (saveExitBusy) return false;
+    setSaveExitBusy(true);
+    let stored = false;
+    try {
+      stored = await putInSlot(slot, text, el.menuSaveStatus, null);
+    } finally {
+      setSaveExitBusy(false);
+    }
+    if (stored) {
+      pendingImport = null;
+      refreshSaveMenu();
+      setSaveStatus(el.menuSaveStatus, `Save file stored in Slot ${slot}. Choose Continue to play it.`);
+    } else {
+      renderSaveSlots(el.saveSlots, 'title');
+    }
+    return stored;
+  }
+
+  // A signed-in cloud session can be missing from memory (for example before the
+  // sign-in check finishes after a refresh). If it is still stored on this device,
+  // use it instead of asking the player to sign in again.
+  function restoreStoredCloudSession() {
+    if (!cloudEnabled()) return false;
+    const saved = readCloudSession();
+    if (!saved) return false;
+    cloudToken = saved.token;
+    account = { ...saved.user, cloud: true };
+    refreshAccountUI();
+    return true;
+  }
+
+  // Browser slots are written synchronously, so browser-only accounts never wait.
+  // Replacing a different save asks first; onStored runs once the slot holds it.
+  function writeBrowserSlot(slot, text, revision, mode, status, onStored) {
     if (saveLoadRevision !== revision || state.mode !== mode) {
-      setSaveStatus(el.pauseSaveStatus, 'The run changed; pause and save again.', true);
+      setSaveStatus(status, 'The run changed; pause and save again.', true);
       return false;
     }
     try {
-      if (!window.localStorage) throw new Error('Storage unavailable');
-      window.localStorage.setItem(SAVE_KEY, text);
-      browserSaveForRun = text;
-      refreshSaveMenu();
-      setSaveStatus(el.pauseSaveStatus, 'Saved in this browser. Choose Continue on the title screen.');
-      return true;
+      window.localStorage.setItem(slotKey(slot), text);
     } catch (err) {
-      setSaveStatus(el.pauseSaveStatus, 'Could not save in this browser. The previous save was kept; download a save file instead.', true);
+      setSaveStatus(status, 'Could not save in this browser. The previous save was kept; download a save file instead.', true);
       return false;
     }
+    runSave = { slot, text };
+    refreshSaveMenu();
+    if (onStored) onStored();
+    return true;
   }
 
-  function saveToBrowser() {
-    let text, existing;
+  function saveToBrowser(slot = 1, status = el.pauseSaveStatus, returnFocus = el.saveExit, onStored = null) {
+    let text;
     try {
       text = createSaveText();
       prepareSaveText(text); // never replace a good save with an unreadable one
     } catch (err) {
-      setSaveStatus(el.pauseSaveStatus, `Could not save: ${err.message} Your previous browser save was kept.`, true);
+      setSaveStatus(status, `Could not save: ${err.message} Your previous browser save was kept.`, true);
       return false;
     }
+    let existing;
     try {
-      existing = browserSaveText();
+      existing = browserSlotText(slot);
     } catch (err) {
-      setSaveStatus(el.pauseSaveStatus, 'Could not save in this browser. The previous save was kept; download a save file instead.', true);
+      setSaveStatus(status, 'Could not save in this browser. The previous save was kept; download a save file instead.', true);
       return false;
     }
     const revision = saveLoadRevision, mode = state.mode;
-    if (existing && existing !== browserSaveForRun) {
-      requestSaveConfirmation('Replace browser save?',
+    const write = () => writeBrowserSlot(slot, text, revision, mode, status, onStored);
+    if (existing && !(runSave && runSave.slot === slot && runSave.text === existing)) {
+      requestSaveConfirmation(slot === 1 ? 'Replace browser save?' : `Replace browser save in Slot ${slot}?`,
         'This will replace the existing browser save with your current run.', 'Replace save',
-        () => writeBrowserSave(text, revision, mode), el.saveExit,
-        () => setSaveStatus(el.pauseSaveStatus, 'Browser save unchanged.'));
+        write, returnFocus, () => setSaveStatus(status, 'Browser save unchanged.'));
       return false;
     }
-    return writeBrowserSave(text, revision, mode);
+    return write();
+  }
+
+  // Save and Exit: store the run in the chosen slot, then return to the title.
+  function finishSaveAndExit(mode, revision) {
+    if (state.mode !== mode || saveLoadRevision !== revision) {
+      // The player pressed Keep going while the save was in flight.
+      setSaveStatus(el.pauseSaveStatus, 'Saved. You kept playing, so choose Save and Exit again to save what you have now.');
+      return true;
+    }
+    returnToTitle();
+    return true;
+  }
+
+  async function saveAndExit() {
+    if (state.mode !== 'paused' || saveExitBusy) return false;
+    let text;
+    try {
+      text = createSaveText();
+      prepareSaveText(text); // never store a save we could not read back
+    } catch (err) {
+      setSaveStatus(el.pauseSaveStatus, `Could not save: ${err.message} Your run is still here.`, true);
+      return false;
+    }
+    if (!account && !restoreStoredCloudSession()) {
+      setSaveStatus(el.pauseSaveStatus, 'Sign in first. Save and Exit keeps your run on your account.', true);
+      return false;
+    }
+    if (usesCloudSaves() && !cloudToken) restoreStoredCloudSession();
+    const slot = Number(el.pauseSlot && el.pauseSlot.value) || defaultSaveSlot();
+    const revision = saveLoadRevision, mode = state.mode;
+    if (!usesCloudSaves()) {
+      return saveToBrowser(slot, el.pauseSaveStatus, el.saveExit, () => finishSaveAndExit(mode, revision));
+    }
+    setSaveExitBusy(true);
+    setSaveStatus(el.pauseSaveStatus, `Saving to Slot ${slot}…`);
+    let stored = false;
+    try {
+      stored = await putInSlot(slot, text, el.pauseSaveStatus, el.saveExit);
+    } finally {
+      setSaveExitBusy(false);
+    }
+    if (!stored) return false;
+    runSave = { slot, text };
+    refreshSaveMenu();
+    return finishSaveAndExit(mode, revision);
   }
 
   function pauseSaveHint() {
@@ -10109,102 +10397,10 @@
     if (el.saveExit) el.saveExit.disabled = !!busy;
   }
 
-  // Keep the cached cloud save in step with whoever is signed in right now.
-  function syncCloudSaveCache() {
-    const owner = usesCloudSaves() ? account.id : null;
-    if (owner === cloudSaveOwner) return;
-    cloudSaveOwner = owner;
-    cloudSave = null;
-    refreshSaveMenu();
-    if (owner) loadCloudSaveCache(owner);
-  }
-
-  async function loadCloudSaveCache(owner) {
-    try {
-      const data = await cloudRequest('/save');
-      if (cloudSaveOwner !== owner) return; // signed out or switched while waiting
-      cloudSave = data.save ? { text: data.save.text, savedAt: data.save.savedAt } : null;
-    } catch (err) {
-      // Offline: leave the cache empty and try again on the next account refresh.
-      if (cloudSaveOwner === owner) cloudSaveOwner = null;
-    }
-    refreshSaveMenu();
-    if (profileVisible()) refreshProfile();
-  }
-
-  // Continue on the title screen. Cloud accounts fetch the latest save first,
-  // so a save made on another device shows up here.
-  async function continueSave() {
-    if (!usesCloudSaves()) return loadBrowserSave();
-    if (continueBusy) return false;
-    continueBusy = true;
-    try {
-      const data = await cloudRequest('/save');
-      if (state.mode !== 'menu') return false; // the player moved on while waiting
-      if (!data.save) {
-        cloudSave = null;
-        refreshSaveMenu();
-        setSaveStatus(el.menuSaveStatus, 'No save on your account yet.', true);
-        return false;
-      }
-      loadSaveText(data.save.text);
-      cloudSave = { text: data.save.text, savedAt: data.save.savedAt };
-      setSaveStatus(el.pauseSaveStatus, 'Save loaded. Press Keep going when ready.');
-      return true;
-    } catch (err) {
-      setSaveStatus(el.menuSaveStatus, `Could not load your account save. ${err.message}`, true);
-      return false;
-    } finally {
-      continueBusy = false;
-    }
-  }
-
-  // Save and Exit: store the run on the account, then return to the title.
-  async function saveAndExit() {
-    if (state.mode !== 'paused' || saveExitBusy) return false;
-    let text;
-    try {
-      text = createSaveText();
-      prepareSaveText(text); // never store a save we could not read back
-    } catch (err) {
-      setSaveStatus(el.pauseSaveStatus, `Could not save: ${err.message} Your run is still here.`, true);
-      return false;
-    }
-    const revision = saveLoadRevision, mode = state.mode;
-    if (usesCloudSaves()) {
-      setSaveExitBusy(true);
-      setSaveStatus(el.pauseSaveStatus, 'Saving to your account…');
-      let saved;
-      try {
-        saved = await cloudRequest('/save', { method: 'PUT', body: { text } });
-      } catch (err) {
-        setSaveStatus(el.pauseSaveStatus, `Could not save to your account. ${err.message} Your run is still here, so try again.`, true);
-        return false;
-      } finally {
-        setSaveExitBusy(false);
-      }
-      cloudSave = { text, savedAt: saved.save.savedAt };
-      refreshSaveMenu();
-    } else if (account) {
-      // Local (browser-only) account: the account's save lives in this browser.
-      if (!saveToBrowser()) return false;
-    } else {
-      setSaveStatus(el.pauseSaveStatus, 'Sign in first. Save and Exit keeps your run on your account.', true);
-      return false;
-    }
-    if (state.mode !== mode || saveLoadRevision !== revision) {
-      // The player pressed Keep going while the save was in flight.
-      setSaveStatus(el.pauseSaveStatus, 'Saved. You kept playing, so choose Save and Exit again to save what you have now.');
-      return true;
-    }
-    returnToTitle();
-    return true;
-  }
-
   function returnToTitle() {
     cancelSaveConfirmation(false);
     saveLoadRevision++;
-    browserSaveForRun = null;
+    runSave = null;
     state.mode = 'menu';
     state.openStation = null;
     keys.clear();
@@ -10220,20 +10416,6 @@
     el.menu.classList.remove('is-hidden');
     refreshSaveMenu();
     if (el.play && el.play.focus) el.play.focus({ preventScroll: true });
-  }
-
-  function loadBrowserSave() {
-    try {
-      const text = browserSaveText();
-      if (!text) throw new Error('No browser save was found.');
-      loadSaveText(text);
-      browserSaveForRun = text;
-      setSaveStatus(el.pauseSaveStatus, 'Browser save loaded. Press Keep going when ready.');
-      return true;
-    } catch (err) {
-      setSaveStatus(el.menuSaveStatus, `Could not load the browser save. ${err.message}`, true);
-      return false;
-    }
   }
 
   function downloadSaveText(text) {
@@ -10294,6 +10476,13 @@
       const text = await file.text();
       if (state.mode !== startMode || saveLoadRevision !== startRevision || !['menu', 'paused'].includes(startMode)) {
         throw new Error('The run changed while the file was being read; try loading it again.');
+      }
+      if (startMode === 'menu' && account) {
+        prepareSaveText(text); // reject unreadable files before offering slots
+        pendingImport = text;
+        refreshSaveMenu();
+        setSaveStatus(el.menuSaveStatus, 'Save file ready. Choose a slot for it below.');
+        return;
       }
       loadSaveText(text);
       setSaveStatus(el.pauseSaveStatus, 'Save file loaded. Choose Save and Exit to keep it on your account.');
@@ -10357,7 +10546,7 @@
   bind(el.profileUsername, 'keydown', (e) => {
     if (e.code === 'Enter') { e.preventDefault(); saveProfileName(); }
   });
-  el.continueSave.addEventListener('click', continueSave);
+  el.continueSave.addEventListener('click', () => continueSave());
   el.importSaveMenu.addEventListener('click', chooseSaveFile);
   el.importSavePause.addEventListener('click', chooseSaveFile);
   el.saveFile.addEventListener('change', importSaveFile);
@@ -10540,8 +10729,13 @@
     saveKey: SAVE_KEY,
     createSaveText,
     loadSaveText,
+    slotSummary,
+    putInSlot,
+    deleteSlot,
     saveToBrowser,
-    loadBrowserSave,
+    loadBrowserSave: () => loadBrowserSlot(1),
+    loadBrowserSlot,
+    renderSaveSlots,
     saveAndExit,
     continueSave,
     start: startGame,

@@ -1681,3 +1681,11 @@ kbd {
 .profile-delete-row.is-hidden { display: none; }
 .profile-delete-row .btn { width: 100%; padding: 9px 12px; font-size: 13px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+/* Save slots: three cards on the title screen and profile, and a slot picker
+   beside Save and Exit in the pause menu. */
+.save-slots { display: grid; gap: 8px; margin: 10px 0; }
+.save-slots.is-hidden { display: none; }
+.save-slot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.save-slot-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
+.save-slot-pick select { min-width: 0; }

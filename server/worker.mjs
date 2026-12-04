@@ -28,9 +28,10 @@ const LOCK_MINUTES = 5;
 const IP_WINDOW_MS = 10 * 60 * 1000;
 const IP_MAX_ATTEMPTS = 40;
 const MAX_BODY_BYTES = 8 * 1024;
-// One save slot per account. Saves are JSON text of a few tens of KB; this cap
-// keeps every row well under D1's per-row limit.
+// Three save slots per account. Saves are JSON text of a few tens of KB; this
+// cap keeps every row well under D1's per-row limit.
 const MAX_SAVE_CHARS = 900 * 1024;
+const SAVE_SLOTS = 3;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -308,21 +309,49 @@ async function deleteMe(request, env, headers) {
 
   await env.DB.prepare('DELETE FROM sessions WHERE account_id = ?').bind(account.id).run();
   await env.DB.prepare('DELETE FROM saves WHERE account_id = ?').bind(account.id).run();
+  await env.DB.prepare('DELETE FROM save_slots WHERE account_id = ?').bind(account.id).run();
   await env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(account.id).run();
   return new Response(null, { status: 204, headers });
 }
 
+// Slot numbers arrive as 1, 2 or 3. Anything else is a bad request, never a
+// silent write into some other slot.
+function parseSlot(value) {
+  if (value === undefined || value === null || value === '') return 1;
+  const slot = Number(value);
+  if (!Number.isInteger(slot) || slot < 1 || slot > SAVE_SLOTS) {
+    throw new HttpError(400, `Choose save slot 1 to ${SAVE_SLOTS}.`);
+  }
+  return slot;
+}
+
 async function getSave(request, env, headers) {
   const { account } = await requireSession(request, env);
-  const row = await env.DB.prepare('SELECT save_text, saved_at FROM saves WHERE account_id = ?')
-    .bind(account.id).first();
+  const slot = parseSlot(new URL(request.url).searchParams.get('slot'));
+  const row = await env.DB.prepare(
+    'SELECT save_text, saved_at FROM save_slots WHERE account_id = ? AND slot = ?',
+  ).bind(account.id, slot).first();
   const save = row ? { text: row.save_text, savedAt: row.saved_at } : null;
   return json({ save }, 200, headers);
+}
+
+// Every slot at once, in order: [slot1, slot2, slot3], each a save or null.
+async function getSaves(request, env, headers) {
+  const { account } = await requireSession(request, env);
+  const rows = await env.DB.prepare(
+    'SELECT slot, save_text, saved_at FROM save_slots WHERE account_id = ?',
+  ).bind(account.id).all();
+  const saves = Array.from({ length: SAVE_SLOTS }, () => null);
+  for (const row of rows.results || []) {
+    saves[row.slot - 1] = { text: row.save_text, savedAt: row.saved_at };
+  }
+  return json({ saves }, 200, headers);
 }
 
 async function putSave(request, env, headers) {
   const { account } = await requireSession(request, env);
   const body = await readJson(request, MAX_SAVE_CHARS + 1024);
+  const slot = parseSlot(body.slot);
   const text = typeof body.text === 'string' ? body.text : '';
   if (!text) throw new HttpError(400, 'Send the save text.');
   if (text.length > MAX_SAVE_CHARS) throw new HttpError(413, 'That save is too large to store.');
@@ -333,10 +362,17 @@ async function putSave(request, env, headers) {
   }
   const savedAt = new Date().toISOString();
   await env.DB.prepare(
-    'INSERT INTO saves (account_id, save_text, saved_at) VALUES (?, ?, ?) ' +
-    'ON CONFLICT(account_id) DO UPDATE SET save_text = excluded.save_text, saved_at = excluded.saved_at',
-  ).bind(account.id, text, savedAt).run();
-  return json({ save: { text, savedAt } }, 200, headers);
+    'INSERT INTO save_slots (account_id, slot, save_text, saved_at) VALUES (?, ?, ?, ?) ' +
+    'ON CONFLICT(account_id, slot) DO UPDATE SET save_text = excluded.save_text, saved_at = excluded.saved_at',
+  ).bind(account.id, slot, text, savedAt).run();
+  return json({ save: { text, savedAt }, slot }, 200, headers);
+}
+
+async function deleteSave(request, env, headers) {
+  const { account } = await requireSession(request, env);
+  const slot = parseSlot(new URL(request.url).searchParams.get('slot'));
+  await env.DB.prepare('DELETE FROM save_slots WHERE account_id = ? AND slot = ?').bind(account.id, slot).run();
+  return new Response(null, { status: 204, headers });
 }
 
 /* ------------------------------------------------------------------ router */
@@ -359,6 +395,8 @@ async function route(request, env) {
     if (path === '/me' && request.method === 'DELETE') return await deleteMe(request, env, headers);
     if (path === '/save' && request.method === 'GET') return await getSave(request, env, headers);
     if (path === '/save' && request.method === 'PUT') return await putSave(request, env, headers);
+    if (path === '/save' && request.method === 'DELETE') return await deleteSave(request, env, headers);
+    if (path === '/saves' && request.method === 'GET') return await getSaves(request, env, headers);
     return json({ error: 'Not found.' }, 404, headers);
   } catch (err) {
     if (err instanceof HttpError) return json({ error: err.message }, err.status, headers);

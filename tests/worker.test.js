@@ -249,7 +249,7 @@ test('cloud saves: one slot per account, private to its owner, removed with the 
   await app.call('PUT', '/save', { text: newer }, alice);
   const got = await app.call('GET', '/save', undefined, alice);
   assert.equal(got.data.save.text, newer);
-  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 1);
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots').get().n, 1);
 
   // Bob never sees Alice's save.
   assert.deepEqual((await app.call('GET', '/save', undefined, bob)).data, { save: null });
@@ -263,5 +263,49 @@ test('cloud saves: one slot per account, private to its owner, removed with the 
 
   // Deleting the account removes its save too.
   await app.call('DELETE', '/me', { password: 'castle-keep-1' }, alice);
-  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 0, 'Alice was the only account with a save');
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots').get().n, 0, 'Alice was the only account with a save');
+});
+
+test('cloud save slots: three per account, deleted one at a time, and an old single save lands in slot 1', async () => {
+  const app = await createApp();
+  const alice = (await signup(app, 'SlotAlice', 'castle-keep-1')).data.token;
+  const sample = (time) => JSON.stringify({ format: 'mining-simulator-save', version: 15, currentLevel: 'stage1', state: { time } });
+
+  assert.deepEqual((await app.call('GET', '/saves', undefined, alice)).data, { saves: [null, null, null] });
+  assert.equal((await app.call('PUT', '/save', { text: sample(1), slot: 2 }, alice)).status, 200);
+  assert.equal((await app.call('PUT', '/save', { text: sample(3), slot: 3 }, alice)).status, 200);
+  const listed = (await app.call('GET', '/saves', undefined, alice)).data.saves;
+  assert.equal(listed[0], null);
+  assert.equal(listed[1].text, sample(1));
+  assert.equal(listed[2].text, sample(3));
+  assert.equal((await app.call('GET', '/save?slot=2', undefined, alice)).data.save.text, sample(1));
+
+  // Slots outside 1–3 are refused, never written somewhere else.
+  for (const bad of [0, 4, 'two', 1.5]) {
+    assert.equal((await app.call('PUT', '/save', { text: sample(9), slot: bad }, alice)).status, 400);
+  }
+  assert.equal((await app.call('GET', '/save?slot=9', undefined, alice)).status, 400);
+
+  // Deleting one slot leaves the others alone.
+  assert.equal((await app.call('DELETE', '/save?slot=2', undefined, alice)).status, 204);
+  const after = (await app.call('GET', '/saves', undefined, alice)).data.saves;
+  assert.equal(after[1], null);
+  assert.equal(after[2].text, sample(3));
+
+  // The migration moves a pre-slots save into slot 1, and running it twice adds nothing.
+  const bob = (await signup(app, 'SlotBob', 'castle-keep-2')).data.token;
+  const bobId = app.d1.db.prepare("SELECT id FROM accounts WHERE username_lower = 'slotbob'").get().id;
+  app.d1.db.prepare('INSERT INTO saves (account_id, save_text, saved_at) VALUES (?, ?, ?)')
+    .run(bobId, sample(7), '2026-11-30T12:00:00.000Z');
+  const migration = `INSERT OR IGNORE INTO save_slots (account_id, slot, save_text, saved_at)
+    SELECT account_id, 1, save_text, saved_at FROM saves`;
+  app.d1.db.exec(migration);
+  app.d1.db.exec(migration);
+  const migrated = (await app.call('GET', '/saves', undefined, bob)).data.saves;
+  assert.equal(migrated[0].text, sample(7));
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots WHERE account_id = ?').get(bobId).n, 1);
+
+  // Deleting the account removes every slot.
+  assert.equal((await app.call('DELETE', '/me', { password: 'castle-keep-2' }, bob)).status, 204);
+  assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots WHERE account_id = ?').get(bobId).n, 0);
 });

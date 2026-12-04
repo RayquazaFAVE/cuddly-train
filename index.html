@@ -286,6 +286,7 @@
           <div class="home-actions">
             <button id="play" class="btn" type="button">Enter the base</button>
             <button id="continue-save" class="btn save-continue is-hidden" type="button">Continue saved game</button>
+            <div id="save-slots" class="save-slots is-hidden" aria-label="Save slots"></div>
             <div class="home-secondary">
               <button id="howto-open" class="btn btn-quiet" type="button">How to play</button>
               <button id="import-save-menu" class="btn btn-quiet save-secondary" type="button">Load save file</button>
@@ -378,7 +379,7 @@
           <h3>Save files</h3>
           <div id="profile-saves" class="profile-saves"></div>
           <p class="hint">Downloaded copies live wherever your browser saves files; load one with
-            “Load save file” on the title screen.</p>
+            “Load save file” on the title screen, then pick a slot for it.</p>
         </section>
 
         <div class="profile-delete">
@@ -424,6 +425,9 @@
         <p class="tagline">The lantern is still lit.</p>
         <button id="resume" class="btn" type="button">Keep going</button>
         <div class="save-actions" aria-label="Save and load progress">
+          <label class="save-slot-pick">Save to
+            <select id="pause-slot" aria-label="Save slot"></select>
+          </label>
           <button id="save-exit" class="btn save-primary" type="button">Save and Exit</button>
           <div class="save-file-actions">
             <button id="export-save" class="btn btn-quiet" type="button">Download save file</button>

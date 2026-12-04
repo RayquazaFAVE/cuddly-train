@@ -7715,7 +7715,7 @@ test('the profile lists the browser save and can delete it after confirmation', 
 
   game.openProfile();
   const card = elements['profile-saves'].children[0];
-  assert.equal(card.children[0].children[0].textContent, 'Alumina Cave');
+  assert.equal(card.children[0].children[0].textContent, 'Slot 1 · Alumina Cave');
   assert.match(card.children[0].children[1].textContent, /1h 2m played/);
 
   const actions = card.children[1];
@@ -7888,7 +7888,7 @@ test('cloud Save and Exit keeps the run on the account and Continue restores it 
   assert.equal(first.elements.menu.classList.contains('is-hidden'), false);
   assert.equal(first.elements['continue-save'].classList.contains('is-hidden'), false);
   assert.match(first.elements['menu-save-status'].textContent, /on your account/);
-  assert.equal(first.d1.db.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 1);
+  assert.equal(first.d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots').get().n, 1);
   assert.equal(storage.getItem(first.game.saveKey), null, 'cloud saves never touch the browser slot');
 
   // Another device: a fresh browser signs into the same account.
@@ -8137,6 +8137,7 @@ test('a Cinder Scorpion ignores a disabled Magma Golem behind it or beyond three
   g.golems.length = 0; g.scorpions.length = 0;
   g.player.x = 4 * 32; g.player.y = 50 * 32;
   const scorpion = g.makeScorpion(30 * 32, 30 * 32);
+  scorpion.wanderTimer = 99; scorpion.wanderAngle = 0; // keep the facing the test sets
   scorpion.facing = 0; g.scorpions.push(scorpion);
   const behind = g.makeGolem(30 * 32 - 2 * 32, 30 * 32, false, 0, false, false, true);
   behind.disabled = 2.5; g.golems.push(behind);
@@ -8153,6 +8154,7 @@ test('a Cinder Scorpion does not tail-strike a golem that is still walking', () 
   g.golems.length = 0; g.scorpions.length = 0;
   g.player.x = 4 * 32; g.player.y = 50 * 32;
   const scorpion = g.makeScorpion(30 * 32, 30 * 32);
+  scorpion.wanderTimer = 99; scorpion.wanderAngle = 0; // keep the facing the test sets
   scorpion.facing = 0; g.scorpions.push(scorpion);
   const golem = g.makeGolem(30 * 32 + 2 * 32, 30 * 32, false, 0, false, false, true);
   golem.disabled = 0; g.golems.push(golem);
@@ -8165,6 +8167,7 @@ test('the Cinder Scorpion pincers and tail damage the player, and a scorpion die
   g.start(); g.enterLevel('stage16'); suppressNewEnemySpawns(g.level);
   g.golems.length = 0; g.scorpions.length = 0;
   const scorpion = g.makeScorpion(g.player.x + 2 * 32, g.player.y);
+  scorpion.wanderTimer = 99; scorpion.wanderAngle = 0; // keep the facing the test sets
   scorpion.facing = 0; g.scorpions.push(scorpion);
   g.state.hp = g.state.maxHp = 500;
   g.state.invulnerable = 0;
@@ -8224,4 +8227,70 @@ test('a Cinder Scorpion reinvigorates a disabled Magma Golem in its tail reach',
   assert.equal(golem.disabled, 0, 'the rest ends at once');
   assert.equal(golem.moved, 0, 'it starts a fresh walk');
   assert.ok(golem.hp < 540, 'the tail strike damages the golem');
+});
+
+test('the browser keeps three save slots, and Continue loads the chosen one', () => {
+  const storage = createMemoryStorage();
+  const run = createGame({ storage }), g = run.game;
+  g.createAccount('Digger', 'goldpickle', 'goldpickle');
+
+  g.start(); g.addItem('iron', 5);
+  run.elements['pause-btn'].click();
+  run.elements['pause-slot'].value = '2';
+  run.elements['save-exit'].click();
+  assert.equal(g.state.mode, 'menu');
+  assert.equal(storage.getItem(g.saveKey), null, 'slot 1 is untouched');
+  assert.notEqual(storage.getItem(`${g.saveKey}.slot2`), null);
+
+  g.start(); g.addItem('iron', 9);
+  run.elements['pause-btn'].click();
+  run.elements['pause-slot'].value = '3';
+  run.elements['save-exit'].click();
+  assert.notEqual(storage.getItem(`${g.saveKey}.slot3`), null);
+  assert.equal(run.elements['save-slots'].children.length, 3);
+
+  assert.equal(g.loadBrowserSlot(2), true);
+  assert.equal(g.countItem('iron'), 5);
+  g.loadBrowserSlot(3);
+  assert.equal(g.countItem('iron'), 9);
+});
+
+test('a save file from the title screen is stored in the slot the player picks', async () => {
+  const { game, elements, d1 } = cloudGame();
+  await game.cloudSignUp('Filer', 'stratus99');
+  const donor = createGame({ autoStart: false }).game;
+  donor.start();
+  donor.addItem('iron', 12);
+  const text = donor.createSaveText();
+
+  elements['import-save-menu'].click();
+  elements['save-file'].files = [{ size: text.length, text: async () => text }];
+  await elements['save-file'].listeners.change[0]();
+  assert.equal(elements['save-slots'].classList.contains('is-hidden'), false, 'the slots appear to receive the file');
+
+  // The second slot's first button is "Put file here".
+  const slotTwo = elements['save-slots'].children[1];
+  slotTwo.children[1].children[0].click();
+  await waitFor(() => d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots WHERE slot = 2').get().n === 1);
+  assert.equal(d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots').get().n, 1, 'only slot 2 was written');
+  assert.equal(game.state.mode, 'menu', 'storing a file keeps the player on the title screen');
+  assert.match(elements['menu-save-status'].textContent, /stored in Slot 2/);
+});
+
+test('Save and Exit uses a session still stored on this device instead of saying it is not signed in', async () => {
+  const storage = createMemoryStorage();
+  const first = cloudGame({ storage });
+  await first.game.cloudSignUp('Keeper', 'stratus99');
+  const stored = storage.getItem('cuddly-train.cloud-session.v1');
+  assert.notEqual(stored, null);
+
+  // A page whose in-memory sign-in is missing, but whose stored session survives.
+  const second = cloudGame({ d1: first.d1, storage: createMemoryStorage() });
+  second.storage.setItem('cuddly-train.cloud-session.v1', stored);
+  assert.equal(second.game.account, null);
+  second.game.start(); second.game.addItem('iron', 4);
+  second.elements['pause-btn'].click();
+  second.elements['save-exit'].click();
+  await waitFor(() => second.game.state.mode === 'menu');
+  assert.equal(first.d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots').get().n, 1);
 });
