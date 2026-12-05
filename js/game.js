@@ -5577,6 +5577,30 @@
     return { x: lv.spawn.x, y: lv.spawn.y };
   }
 
+  // Melting Sands walls hold only obsidian, nickel, iron and basalt, with stone
+  // only over the way down. Older saves kept the Stage 1 ore mix, so each
+  // load and entry rewrites any other solid wall tile, in both the live and
+  // the original layout. Tiles already in the allowed set are never changed.
+  function refreshMeltingSandsOres(lv) {
+    if (!lv || lv.id !== 'stage17' || !lv.originalTiles) return;
+    const allowed = new Set([FLOOR, WALL, MAGMA, STAIRS_DOWN, STAIRS_UP, OBSIDIAN, NICKEL, IRON, BASALT]);
+    const exitAt = lv.stairsDown ? idx(lv, lv.stairsDown.tx, lv.stairsDown.ty) : -1;
+    const pick = () => {
+      const r = Math.random();
+      return r < 0.3 ? OBSIDIAN : r < 0.55 ? NICKEL : r < 0.8 ? IRON : BASALT;
+    };
+    for (let i = 0; i < lv.tiles.length; i++) {
+      if (i === exitAt) continue;
+      const current = lv.tiles[i], original = lv.originalTiles[i];
+      const currentBad = TILES[current].solid && !allowed.has(current);
+      const originalBad = TILES[original].solid && !allowed.has(original);
+      if (!currentBad && !originalBad) continue;
+      const ore = pick();
+      if (currentBad) lv.tiles[i] = ore;
+      if (originalBad) lv.originalTiles[i] = ore;
+    }
+  }
+
   function restoreTilesOnEntry(lv) {
     lv.tiles.set(lv.originalTiles);
     lv.stalagmites.clear();
@@ -5638,6 +5662,7 @@
     if (id === 'stage15' && !levels.stage15) levels.stage15 = buildStage15();
     if (id === 'stage16' && !levels.stage16) levels.stage16 = buildStage16();
     if (id === 'stage17' && !levels.stage17) levels.stage17 = buildStage17();
+    if (id === 'stage17') refreshMeltingSandsOres(levels.stage17);
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -5686,6 +5711,12 @@
     if (exit && (id === 'home' || (prev && prev.upTarget === id))) {
       spawnX = (exit.tx + 0.5) * TS;
       spawnY = (exit.ty - 0.6) * TS;
+      // Emberstone Descent's way down is covered by basalt, so arriving from
+      // Melting Sands places you one tile to the left of the stairs instead.
+      if (prev && prev.id === 'stage17' && id === 'stage16') {
+        spawnX = (exit.tx - 1 + 0.5) * TS;
+        spawnY = (exit.ty + 0.5) * TS;
+      }
     }
 
     player.x = spawnX;
@@ -10039,6 +10070,7 @@
     for (const id of Object.keys(AREA_BUILDERS)) {
       nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
+    refreshMeltingSandsOres(nextLevels.stage17);
     if (!nextLevels.home || !nextLevels[data.currentLevel] || (nextState.elevatorUnlocked && !nextLevels.stage7) ||
         (nextState.wardenDefeated && !nextLevels.stage10)) saveError();
     const lv = nextLevels[data.currentLevel];
@@ -10862,6 +10894,7 @@
     throwDynamite,
     updateDynamites,
     updateGolems,
+    refreshMeltingSandsOres,
     updateFireZones,
     updateProspectors,
     bombableGolem,

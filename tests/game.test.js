@@ -8522,3 +8522,46 @@ test('Melting Sands spawns Cinder Scorpions and they save and reload', () => {
   reloaded.game.loadSaveText(JSON.stringify(saved));
   assert.equal(reloaded.game.scorpions.length, 1);
 });
+
+// Melting Sands saves made before the ore change keep the Stage 1 ore mix; loading refreshes it.
+test('an older Melting Sands save gets the new ores and stone only over the exit on load', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  const area = g.level, exitAt = area.stairsDown.ty * area.w + area.stairsDown.tx;
+  // Simulate an old save: stone and copper in the walls, both live and original.
+  for (const at of [10 * area.w + 10, 11 * area.w + 10]) { area.tiles[at] = g.STONE; area.originalTiles[at] = g.STONE; }
+  area.tiles[12 * area.w + 10] = g.COPPER; area.originalTiles[12 * area.w + 10] = g.COPPER;
+  const saved = JSON.parse(g.createSaveText());
+  const reloaded = createGame({ autoStart: false, legacyTools: false });
+  reloaded.game.loadSaveText(JSON.stringify(saved));
+  const now = reloaded.game.levels.stage17;
+  for (const layer of [now.tiles, now.originalTiles]) {
+    for (let i = 0; i < layer.length; i++) {
+      if (i === exitAt) continue;
+      assert.notEqual(layer[i], reloaded.game.STONE, 'no stone outside the exit');
+      assert.notEqual(layer[i], reloaded.game.COPPER, 'no copper in Melting Sands');
+    }
+  }
+  assert.equal(now.originalTiles[exitAt], reloaded.game.STONE, 'the exit cover stays');
+});
+
+test('refreshing Melting Sands again changes nothing', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  const area = g.buildStage17();
+  g.refreshMeltingSandsOres(area);
+  const first = Array.from(area.tiles), firstOriginal = Array.from(area.originalTiles);
+  g.refreshMeltingSandsOres(area);
+  assert.deepEqual(Array.from(area.tiles), first);
+  assert.deepEqual(Array.from(area.originalTiles), firstOriginal);
+});
+
+test('going up from Melting Sands to Emberstone Descent lands one tile left of the stairs, not in a wall', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage16'); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.enterLevel('stage16');
+  assert.equal(g.level.id, 'stage16');
+  const { tx, ty } = { tx: g.level.stairsDown.tx - 1, ty: g.level.stairsDown.ty };
+  assert.equal(g.player.x, (tx + 0.5) * 32);
+  assert.equal(g.player.y, (ty + 0.5) * 32);
+  assert.equal(g.isSolid(tx, ty), false, 'the arrival tile is open floor');
+});
