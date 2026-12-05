@@ -8488,3 +8488,37 @@ test('Melting Sands golem timer keeps spawning Magma Golems up to the golem limi
   assert.equal(g.golems.length, 1);
   assert.equal(g.golems[0].magma, true);
 });
+
+// Stage 17 terrain: obsidian, nickel, iron and basalt only, with stone only under the exit.
+test('Melting Sands has only obsidian, nickel, iron and basalt veins, and stone only over its exit', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  const allowed = new Set([g.FLOOR, g.WALL, g.MAGMA, g.STAIRS_DOWN, g.STAIRS_UP, g.OBSIDIAN, g.NICKEL, g.IRON, g.BASALT]);
+  const seen = new Set();
+  for (let round = 0; round < 3; round++) {
+    const area = g.buildStage17();
+    const exit = area.stairsDown, at = exit.ty * area.w + exit.tx;
+    assert.equal(area.tiles[at], g.STONE, 'the way down is covered by stone');
+    assert.equal(area.originalTiles[at], g.STONE);
+    let stone = 0;
+    for (const t of area.tiles) {
+      if (t === g.STONE) stone++;
+      else if (!allowed.has(t)) assert.fail(`unexpected tile ${t} in Melting Sands`);
+      seen.add(t);
+    }
+    assert.equal(stone, 1, 'the only stone is the tile covering the exit');
+  }
+  for (const t of [g.OBSIDIAN, g.NICKEL, g.IRON, g.BASALT, g.MAGMA]) assert.ok(seen.has(t), `tile ${t} appears`);
+});
+
+test('Melting Sands spawns Cinder Scorpions and they save and reload', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.scorpions.length = 0;
+  g.player.x = 4.5 * 32; g.player.y = 4.5 * 32;
+  const scorpion = g.spawnScorpionAwayFromPlayer();
+  assert.ok(scorpion, 'a Cinder Scorpion spawns in Melting Sands');
+  const saved = JSON.parse(g.createSaveText());
+  const reloaded = createGame({ autoStart: false, legacyTools: false });
+  reloaded.game.loadSaveText(JSON.stringify(saved));
+  assert.equal(reloaded.game.scorpions.length, 1);
+});

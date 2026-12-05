@@ -1833,6 +1833,12 @@
           else if (r < 0.5) lv.tiles[i] = OBSIDIAN;
           else if (r < 0.7) lv.tiles[i] = NICKEL;
           else lv.tiles[i] = BONE;
+        } else if (lv.id === 'stage17') {
+          // Melting Sands: obsidian, nickel and iron veins in basalt. No stone.
+          if (r < 0.3) lv.tiles[i] = OBSIDIAN;
+          else if (r < 0.55) lv.tiles[i] = NICKEL;
+          else if (r < 0.8) lv.tiles[i] = IRON;
+          else lv.tiles[i] = BASALT;
         } else if (lv.id === 'stage15') {
           if (r < 0.3) lv.tiles[i] = NICKEL;
           else if (r < 0.5) lv.tiles[i] = OBSIDIAN;
@@ -1927,7 +1933,7 @@
       stage14: [BASALT, GOLD, OBSIDIAN, BONE],
       stage15: [BASALT, OBSIDIAN, NICKEL, BONE],
       stage16: [BASALT, OBSIDIAN, NICKEL, BONE],
-      stage17: [BASALT, OBSIDIAN, NICKEL, BONE],
+      stage17: [OBSIDIAN, NICKEL, IRON, BASALT],
       special: [STONE, TITANIUM, IRIDIUM, QUARTZ, MERCURY],
     };
     if (guaranteedOres[lv.id]) {
@@ -3964,7 +3970,7 @@
   }
 
   function spawnScorpionAwayFromPlayer() {
-    if (level.id !== 'stage16') return null;
+    if (level.id !== 'stage16' && level.id !== 'stage17') return null;
     const p = playerTile();
     for (let attempt = 0; attempt < 90; attempt++) {
       const tx = randInt(1, level.w - 2), ty = randInt(1, level.h - 2);
@@ -4028,7 +4034,7 @@
   }
 
   function updateScorpions(dt) {
-    if (level.id !== 'stage16') return;
+    if (level.id !== 'stage16' && level.id !== 'stage17') return;
     if (scorpions.filter((s) => !s.dead).length < BALANCE.maxScorpions) {
       level.scorpionTimer -= dt;
       if (level.scorpionTimer <= 0) {
@@ -9496,7 +9502,7 @@
       if ((crabock && lv.id !== 'stage11') || (venom && (lv.id !== 'stage13' || crabock))) saveError();
       enemy = makeSpider(x, y, crabock, venom);
     } else if (kind === 'scorpion') {
-      if (lv.id !== 'stage16' || version < 16) saveError();
+      if (!['stage16', 'stage17'].includes(lv.id) || version < 16) saveError();
       enemy = makeScorpion(x, y);
     } else if (kind === 'ghost') enemy = makeGhost(x, y);
     else if (kind === 'graveDigger') {
