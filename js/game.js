@@ -5487,6 +5487,31 @@
 
   // Volcanic-rock arena: one round floor, the pedestal at its heart, the way
   // back up at the south, and a Vulcanite door on the rim at the upper right.
+  /* ------------------------------------------------------- Warden's Treasury (Stage 21) */
+
+  // Every ore type except Magma and Mercury, and no Axolotls (they are not ore).
+  // Each type gets a three-by-three chunk, set in a square room with no enemies.
+  const TREASURE_ORES = [STONE, COAL, COPPER, IRON, GOLD, SILVER, STALAGMITE, BAUXITE, COBALT, QUARTZ,
+    IRIDIUM, TITANIUM, RUBY, SAPPHIRE, DARKSTONE, BLACK_AMETHYST, AMETHYST, MOSSY_STONE, DIAMOND,
+    BASALT, OBSIDIAN, BONE, NICKEL, VULCANITE];
+
+  function buildStage21() {
+    const lv = makeLevel('stage21', "Warden's Treasury", 41, 41, false);
+    for (let ty = 1; ty < lv.h - 1; ty++) for (let tx = 1; tx < lv.w - 1; tx++) lv.tiles[idx(lv, tx, ty)] = FLOOR;
+    lv.stairsUp = { tx: 20, ty: 39 }; lv.upTarget = 'stage20';
+    lv.tiles[idx(lv, 20, 39)] = STAIRS_UP;
+    lv.spawn = { x: 20.5 * TS, y: 37.5 * TS };
+    TREASURE_ORES.forEach((ore, k) => {
+      const x0 = 3 + (k % 5) * 7, y0 = 3 + Math.floor(k / 5) * 7;
+      for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) {
+        const tx = x0 + dx, ty = y0 + dy;
+        if (ore === STALAGMITE) lv.stalagmites.add(`${tx},${ty}`);
+        else lv.tiles[idx(lv, tx, ty)] = ore;
+      }
+    });
+    return captureOriginalTiles(lv);
+  }
+
   function buildStage20() {
     const lv = makeLevel('stage20', 'The Center', 59, 59, false);
     const center = 29;
@@ -6352,10 +6377,10 @@
     }
     const target = stairsUnderPlayer();
     if (!target) return;
-    if (target === 'stage21') {
-      // The Treasury is not built yet, so its door stays shut for now.
+    if (target === 'stage21' && !state.magmaWardenDefeated) {
+      // The Treasury stays sealed until the Warden of Magma has fallen.
       state.transitionLock = 2;
-      showToast("The Warden's Treasury is not open yet.");
+      showToast('The Warden of Magma must fall before this door opens.');
       return;
     }
 
@@ -6384,6 +6409,7 @@
       stage18: { kicker: 'Stage 18', subtitle: 'The hearth of magma' },
       stage19: { kicker: 'Stage 19', subtitle: "The Warden's pulse can be felt from here" },
       stage20: { kicker: 'Stage 20', subtitle: 'The Warden of Magma waits at the centre' },
+      stage21: { kicker: 'Stage 21', subtitle: "The Warden's vault holds the riches of the deep" },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -6542,6 +6568,7 @@
     if (id === 'stage18' && !levels.stage18) levels.stage18 = buildStage18();
     if (id === 'stage19' && !levels.stage19) levels.stage19 = buildStage19();
     if (id === 'stage20' && !levels.stage20) levels.stage20 = buildStage20();
+    if (id === 'stage21' && !levels.stage21) levels.stage21 = buildStage21();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -10281,14 +10308,14 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, stage19: buildStage19, stage20: buildStage20, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, stage19: buildStage19, stage20: buildStage20, stage21: buildStage21, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
     stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central', stage19: "Warden's Approach", special: 'your current location',
+    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central', stage19: "Warden's Approach", stage20: 'The Center', stage21: "Warden's Treasury", special: 'your current location',
   };
   const WARDEN_SAVE_FIELDS = ['x', 'y', 'hp', 'flash', 'phase', 'action', 'timer', 'attackIndex',
     'angle', 'originX', 'originY', 'travel', 'hit', 'spikeCooldown', 'swordX', 'swordY', 'swordReturning',

@@ -9204,3 +9204,36 @@ test('a Magma Golem wakes when set alight, and holds its step limit until the fi
   assert.ok(golem.disabled > 0, 'it deactivates once the fire is out');
   assert.equal(golem.igniteHold, false);
 });
+
+// Stage 21: the Warden's Treasury.
+test("Stage 21 is sealed until the Warden of Magma falls, then its door leads in", () => {
+  const { game: g } = createGame({ autoStart: false, legacyTools: false });
+  g.start(); g.enterLevel('stage20'); suppressNewEnemySpawns(g.level);
+  g.state.magmaWardenDefeated = false;
+  const lv = g.level;
+  // Stand on a stairs-down tile that leads to stage21 and check the seal.
+  g.setTile(29, 40, g.STAIRS_DOWN); g.level.downTarget = 'stage21';
+  g.player.x = 29.5 * 32; g.player.y = 40.5 * 32;
+  g.updateTransition(0.016);
+  assert.equal(g.level.id, 'stage20', 'the sealed door keeps the player in the Center');
+  g.state.magmaWardenDefeated = true;
+  g.state.transitionLock = 0;
+  g.updateTransition(0.016);
+  assert.equal(g.level.id, 'stage21', 'after the Warden falls the door opens into the Treasury');
+});
+
+test("the Treasury holds every ore except Magma and Mercury, in three-by-three chunks, with no enemies", () => {
+  const { game: g } = createGame({ autoStart: false, legacyTools: false });
+  g.start(); g.enterLevel('stage21'); suppressNewEnemySpawns(g.level);
+  const lv = g.level;
+  const oreTiles = [g.STONE, g.COAL, g.COPPER, g.IRON, g.GOLD, g.SILVER, g.BAUXITE, g.COBALT, g.QUARTZ,
+    g.IRIDIUM, g.TITANIUM, g.RUBY, g.SAPPHIRE, g.DARKSTONE, g.BLACK_AMETHYST, g.AMETHYST, g.MOSSY_STONE,
+    g.DIAMOND, g.BASALT, g.OBSIDIAN, g.BONE, g.NICKEL, g.VULCANITE];
+  const count = {};
+  for (let i = 0; i < lv.tiles.length; i++) count[lv.tiles[i]] = (count[lv.tiles[i]] || 0) + 1;
+  for (const t of oreTiles) assert.equal(count[t], 9, `tile ${t} is one three-by-three chunk`);
+  assert.equal(count[g.MAGMA], undefined, 'no Magma');
+  assert.equal(count[g.MERCURY], undefined, 'no Mercury');
+  assert.equal(lv.stalagmites.size, 9, 'the calcite chunk sits on the floor as stalagmites');
+  assert.equal(g.golems.length + g.slimes.length + g.moles.length, 0, 'no enemies in the Treasury');
+});
