@@ -9280,3 +9280,14 @@ test('magma-hardened rock says that no pickaxe can dig it, even an obsidian one'
   assert.equal(g.getTile(tx, ty), g.MAGMA_ROCK, 'the rock is not broken');
   assert.match(run.elements.toast.textContent, /No pickaxe can dig it/);
 });
+
+test('a Magma Serpent that keeps turning still saves and loads', () => {
+  const { game: g, step } = freshRun('stage19');
+  const serpent = g.level.serpents[0];
+  // Turning in circles for a long time must not push the heading past the saved range.
+  for (let i = 0; i < 4000; i++) step(1, 50);
+  assert.ok(Math.abs(serpent.angle) <= Math.PI + 1e-9, `heading ${serpent.angle} is wrapped`);
+  for (let k = 0; k < 40; k++) { serpent.angle += 3; step(1, 50); }
+  assert.ok(Math.abs(serpent.angle) <= Math.PI + 1e-9, 'a long turn stays wrapped');
+  assert.doesNotThrow(() => g.loadSaveText(g.createSaveText()));
+});

@@ -4428,6 +4428,8 @@
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       const maxTurn = BALANCE.serpentTurnRate * dt;
       s.angle += clamp(diff, -maxTurn, maxTurn);
+      // Keep the heading in -PI..PI; an ever-growing angle makes the save unreadable after a few turns.
+      s.angle = Math.atan2(Math.sin(s.angle), Math.cos(s.angle));
       const step = BALANCE.serpentSpeed * dt;
       s.x = clamp(s.x + Math.cos(s.angle) * step, margin, level.w * TS - margin);
       s.y = clamp(s.y + Math.sin(s.angle) * step, margin, level.h * TS - margin);
