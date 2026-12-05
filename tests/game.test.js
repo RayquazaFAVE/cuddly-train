@@ -9267,3 +9267,16 @@ test('a Stage 19 save from version 19 still loads', () => {
   assert.doesNotThrow(() => g.loadSaveText(JSON.stringify(save)));
   assert.equal(g.level.id, 'stage19');
 });
+
+test('magma-hardened rock says that no pickaxe can dig it, even an obsidian one', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage19'); suppressNewEnemySpawns(g.level);
+  const p = g.playerTile();
+  g.player.faceX = 1; g.player.faceY = 0;
+  const tx = p.tx + 1, ty = p.ty;
+  g.setTile(tx, ty, g.MAGMA_ROCK);
+  g.equipment.pickaxe = g.makeTool('obsidian', 'pickaxe');
+  g.hitTile();
+  assert.equal(g.getTile(tx, ty), g.MAGMA_ROCK, 'the rock is not broken');
+  assert.match(run.elements.toast.textContent, /No pickaxe can dig it/);
+});

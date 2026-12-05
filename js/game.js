@@ -3296,7 +3296,11 @@
 
   /* ---------------------------------------------------------------- mining */
 
+  // The magma-hardened rock last aimed at, within reach, so hitTile can explain why nothing happens.
+  let blockedRock = null;
+
   function pickaxeTarget() {
+    blockedRock = null;
     const w = pointer.inside ? screenToWorld(pointer.x, pointer.y) : null;
     let tx;
     let ty;
@@ -3313,7 +3317,11 @@
     // Magma pools are not solid, but an obsidian pickaxe can still collect them.
     if (TILES[t].magma) {
       if (!equipment.pickaxe || ITEMS[equipment.pickaxe.item].material !== 'obsidian') return null;
-    } else if (!TILES[t].solid || TILES[t].hits === null) return null;
+    } else if (!TILES[t].solid || TILES[t].hits === null) {
+      const cx0 = (tx + 0.5) * TS, cy0 = (ty + 0.5) * TS;
+      if (t === MAGMA_ROCK && Math.hypot(cx0 - player.x, cy0 - player.y) <= BALANCE.pickaxeReach) blockedRock = { tx, ty };
+      return null;
+    }
 
     const cx = (tx + 0.5) * TS;
     const cy = (ty + 0.5) * TS;
@@ -3383,7 +3391,10 @@
 
   function hitTile() {
     const target = pickaxeTarget();
-    if (!target) return;
+    if (!target) {
+      if (blockedRock) showToast('Magma-hardened rock. No pickaxe can dig it.');
+      return;
+    }
 
     const { tx, ty } = target;
     const key = tileKey(tx, ty);
