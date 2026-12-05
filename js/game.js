@@ -4122,7 +4122,7 @@
   }
 
   function spawnGolemAwayFromPlayer() {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'special'].includes(level.id)) return null;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'stage17', 'special'].includes(level.id)) return null;
     const p = playerTile();
     for (let attempt = 0; attempt < 90; attempt++) {
       const tx = randInt(1, level.w - 2), ty = randInt(1, level.h - 2);
@@ -4132,7 +4132,7 @@
       const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
       if (collidesAt(x, y, BALANCE.golemRadius)) continue;
       const golem = makeGolem(x, y, level.id === 'special', tierDamage(), false, level.id === 'stage13',
-        level.id === 'stage15' || level.id === 'stage16');
+        level.id === 'stage15' || level.id === 'stage16' || level.id === 'stage17');
       golems.push(golem);
       burst(x, y, 9, golem.magma ? ['#7a2e22', '#ff8a3d', '#ffd08a'] : golem.mercury ? ['#8cb7bb', '#daf6ed', '#73c8d1'] : ['#766d63', '#b5a696', '#d4b290'], 65, 0.4, 0.08);
       return golem;
@@ -4141,7 +4141,7 @@
   }
 
   function updateGolems(dt) {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'special'].includes(level.id)) return;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'stage17', 'special'].includes(level.id)) return;
     if (golems.filter((golem) => !golem.dead && !golem.shrine).length < BALANCE.maxGolems) {
       level.golemTimer -= dt;
       if (level.golemTimer <= 0) {
@@ -9522,7 +9522,7 @@
       if (magma && version < 15) saveError();
       if ((shrine && (mercury || lv.id !== 'stage12' || !lv.golemShrine)) ||
           (ancient && (lv.id !== 'stage13' || mercury || shrine || magma)) ||
-          (magma && (!['stage15', 'stage16'].includes(lv.id) || mercury || shrine || ancient))) saveError();
+          (magma && (!['stage15', 'stage16', 'stage17'].includes(lv.id) || mercury || shrine || ancient))) saveError();
       const base = mercury ? BALANCE.mercuryGolemHp : BALANCE.golemHp;
       const multiplier = shrine ? BALANCE.shrineGolemMultiplier : 1;
       let armour = legacyArmour;
@@ -10855,6 +10855,7 @@
     spawnProspectorAwayFromPlayer,
     throwDynamite,
     updateDynamites,
+    updateGolems,
     updateFireZones,
     updateProspectors,
     bombableGolem,

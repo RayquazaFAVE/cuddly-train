@@ -8459,3 +8459,32 @@ test('a Charred Skeleton Prospector and its fire bomb round-trip through a curre
   assert.equal(reloaded.game.level.dynamites.length, 1);
   assert.equal(reloaded.game.level.dynamites[0].fire, true);
 });
+
+// Stage 17 Magma Golems: Melting Sands spawns them, and they save and reload as Magma Golems.
+test('Melting Sands spawns Magma Golems and keeps them through a save', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.golems.length = 0;
+  g.player.x = 4.5 * 32; g.player.y = 4.5 * 32;
+  const golem = g.spawnGolemAwayFromPlayer();
+  assert.ok(golem, 'a golem spawns in Melting Sands');
+  assert.equal(golem.magma, true);
+  assert.equal(golem.maxHp, g.BALANCE.magmaGolemHp);
+  const saved = JSON.parse(g.createSaveText());
+  const reloaded = createGame({ autoStart: false, legacyTools: false });
+  reloaded.game.loadSaveText(JSON.stringify(saved));
+  const back = reloaded.game.golems.find((x) => x.magma);
+  assert.ok(back, 'the Magma Golem survives the save');
+  assert.equal(back.maxHp, g.BALANCE.magmaGolemHp);
+});
+
+test('Melting Sands golem timer keeps spawning Magma Golems up to the golem limit', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.golems.length = 0;
+  g.player.x = 4.5 * 32; g.player.y = 4.5 * 32;
+  g.level.golemTimer = 0;
+  g.updateGolems(0.01);
+  assert.equal(g.golems.length, 1);
+  assert.equal(g.golems[0].magma, true);
+});
