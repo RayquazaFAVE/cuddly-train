@@ -72,6 +72,14 @@
   const NICKEL = 28;
   // Magma pools are walkable, hurt on wade, and are collected with an obsidian pickaxe.
   const MAGMA = 29;
+  // Vulcanite is rare ore that only an obsidian pickaxe can break.
+  const VULCANITE = 30;
+  // Stage 19's locked Vulcanite door, which the Master Key opens.
+  const VAULT_DOOR = 31;
+  // Magma-hardened rock that no pickaxe can dig out.
+  const MAGMA_ROCK = 32;
+  // Rock hiding the Master Key. Breaking it is permanent.
+  const KEY_ROCK = 33;
 
   // hits = pickaxe hits needed with the T1 pickaxe; null means indestructible
   const TILES = {
@@ -103,6 +111,10 @@
     [BONE]: { solid: true, hits: 3, hitsByTier: [3, 2, 1], drop: 'bone', base: '#554b45' },
     [NICKEL]: { solid: true, hits: 6, hitsByTier: [6, 5, 4], drop: 'nickel', base: '#4f5458' },
     [MAGMA]: { solid: false, magma: true, hits: 3, drop: 'magma', base: '#ff6a1a' },
+    [VULCANITE]: { solid: true, hits: 5, vulcanite: true, drop: 'vulcanite', base: '#6a3428' },
+    [VAULT_DOOR]: { solid: true, hits: null, door: true, base: '#4a1a12' },
+    [MAGMA_ROCK]: { solid: true, hits: null, base: '#7a2a16' },
+    [KEY_ROCK]: { solid: true, hits: 4, drop: 'masterKey', permanentMine: true, base: '#6e5a38' },
     [STAIRS_DOWN]: { solid: false },
     [STAIRS_UP]: { solid: false },
   };
@@ -149,6 +161,8 @@
     bone: { name: 'Bone', color: '#e6d8bc' },
     nickel: { name: 'Nickel', color: '#b4babf' },
     magma: { name: 'Magma', color: '#ff7a2e' },
+    vulcanite: { name: 'Vulcanite', color: '#8a4636' },
+    masterKey: { name: 'Master Key', color: '#ffd27a' },
     liquidSilver: { name: 'Liquid Silver', color: '#e1e8ee', isIngot: true },
     liquidTitanium: { name: 'Liquid Titanium', color: '#b8dde2', isIngot: true },
   };
@@ -165,7 +179,11 @@
       description: 'One fewer hit than Titanium, minimum one' },
     bone: { name: 'Bone', uses: 55, damage: 30, color: '#e6d8bc', ingredient: 'bone', kinds: ['sword'],
       swordName: 'Bone Dagger', swordKey: 'boneDagger', description: 'Two Iron-strength hits for one use' },
+    vulcanite: { name: 'Vulcanite', uses: 100, mining: 4, damage: 45, color: '#8a4636', ingredient: 'vulcanite',
+      description: 'Pickaxe mines at Titanium speed and every ore takes two fewer hits, minimum one' },
   };
+  // Items that exist only from save version 19 on.
+  const V19_ITEMS = ['vulcanite', 'masterKey', 'vulcanitePickaxe', 'vulcaniteSword'];
   const RESOURCE_ITEMS = Object.keys(ITEMS);
   function toolKey(material, kind) {
     const spec = Object.hasOwn(TOOL_MATERIALS, material) && TOOL_MATERIALS[material];
@@ -238,6 +256,7 @@
     { id: 'stage16', number: '16', name: 'Emberstone Descent' },
     { id: 'stage17', number: '17', name: 'Melting Sands' },
     { id: 'stage18', number: '18', name: 'Volcanic Central' },
+    { id: 'stage19', number: '19', name: "Warden's Approach" },
   ];
 
   /* -------------------------------------------------------------- balance */
@@ -1657,10 +1676,12 @@
   // The Hearth of Magma: a labyrinth of three-wide tunnels cut through rock,
   // reddish ground, more magma pools that never block a path, and two segmented
   // Magma Serpents roaming through the maze.
-  function buildStage18() {
-    const lv = makeLevel('stage18', 'Volcanic Central', 82, 58, false);
+  // Carves a labyrinth of three-wide tunnels into solid rock. Returns the cell
+  // helpers and how many passages each cell has, so dead ends can be found.
+  function carveVolcanicMaze(lv) {
     const cols = 16, rows = 11, pitch = 5, cellSize = 3;
     const cellX = (i) => 2 + pitch * i, cellY = (j) => 2 + pitch * j;
+    const degree = new Array(cols * rows).fill(0);
     // Recursive backtracker: every cell is reachable, and there are no loops to shortcut the maze.
     const seen = new Set([0]), stack = [[0, 0]];
     carveRect(lv, cellX(0), cellY(0), cellSize, cellSize);
@@ -1678,12 +1699,87 @@
       else if (di === -1) carveRect(lv, cellX(ni) + 3, cellY(nj), 2, cellSize);
       else if (dj === 1) carveRect(lv, cellX(i), cellY(j) + 3, cellSize, 2);
       else carveRect(lv, cellX(ni), cellY(nj) + 3, cellSize, 2);
+      degree[j * cols + i]++; degree[nj * cols + ni]++;
       stack.push([ni, nj]);
     }
+    return { cols, rows, cellX, cellY, degree };
+  }
+
+  // Warden's Approach: a labyrinth with five Magma Serpents, rare Vulcanite,
+  // abundant magma pools, and a locked Vulcanite door in the upper right corner.
+  // The Master Key is hidden in the rock of the farthest dead end.
+  function buildStage19() {
+    const lv = makeLevel('stage19', "Warden's Approach", 82, 58, false);
+    const { cols, rows, cellX, cellY, degree } = carveVolcanicMaze(lv);
+    lv.stairsUp = { tx: 3, ty: 3 }; lv.upTarget = 'stage18';
+    lv.tiles[idx(lv, 3, 3)] = STAIRS_UP;
+    lv.spawn = { x: 3.5 * TS, y: 4.6 * TS };
+    seedOre(lv, 6, 6);
+    // Magma pools: abundant, walkable, and collected with an obsidian pickaxe.
+    // Each sits in a corner of its cell, so a lane always stays open.
+    let pools = 0;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      if (pools >= 110 || (i === 0 && j === 0) || rand(0, 1) < 0.4) continue;
+      const px = cellX(i) + 1, py = cellY(j) + 1;
+      let open = true;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        if (lv.tiles[idx(lv, px + dx, py + dy)] !== FLOOR) open = false;
+      }
+      if (!open) continue;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) lv.tiles[idx(lv, px + dx, py + dy)] = MAGMA;
+      pools++;
+    }
+    // The Master Key sits in the rock beside the dead end furthest from the arrival.
+    const deadEnds = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      if ((i === 0 && j === 0) || degree[j * cols + i] !== 1) continue;
+      deadEnds.push({ i, j, far: i + j });
+    }
+    deadEnds.sort((a, b) => b.far - a.far);
+    let keyTile = null;
+    for (const d of deadEnds) {
+      const x0 = cellX(d.i), y0 = cellY(d.j);
+      for (const [x, y] of [[x0 - 1, y0 + 1], [x0 + 3, y0 + 1], [x0 + 1, y0 - 1], [x0 + 1, y0 + 3]]) {
+        if (x < 2 || y < 2 || x > lv.w - 3 || y > lv.h - 3) continue;
+        if (!TILES[lv.tiles[idx(lv, x, y)]].solid) continue;
+        keyTile = { tx: x, ty: y };
+        break;
+      }
+      if (keyTile) break;
+    }
+    if (keyTile) lv.tiles[idx(lv, keyTile.tx, keyTile.ty)] = KEY_ROCK;
+    // Rock hardened by magma: scattered through the walls, and no pickaxe can dig it.
+    for (let y = 1; y < lv.h - 1; y++) for (let x = 1; x < lv.w - 1; x++) {
+      const at = idx(lv, x, y), t = lv.tiles[at];
+      if (t === WALL || !TILES[t].solid || TILES[t].hits === null || t === KEY_ROCK) continue;
+      if (rand(0, 1) < 0.07) lv.tiles[at] = MAGMA_ROCK;
+    }
+    // The Vulcanite door fills three tiles of the far right wall, in the upper right corner.
+    lv.vaultDoor = [{ tx: 80, ty: 2 }, { tx: 80, ty: 3 }, { tx: 80, ty: 4 }];
+    for (const d of lv.vaultDoor) lv.tiles[idx(lv, d.tx, d.ty)] = VAULT_DOOR;
+    lv.downTarget = 'stage20';
+    // Five Magma Serpents. Each one's whole body must start inside the map.
+    lv.serpents = [];
+    for (let attempt = 0; attempt < 600 && lv.serpents.length < 5; attempt++) {
+      const i = randInt(1, cols - 1), j = randInt(0, rows - 1);
+      if (i + j < 3) continue;
+      const s = makeSerpent((cellX(i) + 1.5) * TS, (cellY(j) + 1.5) * TS, rand(0, TAU));
+      const inside = [s, ...s.trail].every((p) => p.x >= 2 * TS && p.y >= 2 * TS &&
+        p.x <= (lv.w - 2) * TS && p.y <= (lv.h - 2) * TS);
+      if (!inside) continue;
+      pickSerpentTarget(s, lv);
+      lv.serpents.push(s);
+    }
+    return captureOriginalTiles(lv);
+  }
+
+  function buildStage18() {
+    const lv = makeLevel('stage18', 'Volcanic Central', 82, 58, false);
+    const { cols, rows, cellX, cellY } = carveVolcanicMaze(lv);
     lv.stairsUp = { tx: 3, ty: 3 }; lv.upTarget = 'stage17';
     lv.tiles[idx(lv, 3, 3)] = STAIRS_UP;
     lv.spawn = { x: 3.5 * TS, y: 4.6 * TS };
-    lv.stairsDown = { tx: 73, ty: 28 }; lv.downTarget = null;
+    lv.stairsDown = { tx: 73, ty: 28 }; lv.downTarget = 'stage19';
     lv.tiles[idx(lv, 73, 28)] = STAIRS_DOWN;
     seedOre(lv, 6, 6);
     // Magma pools: two by two, placed in a corridor cell's centre so a lane always stays open.
@@ -1705,7 +1801,7 @@
       if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase: rand(0, 3) });
     }
     lv.serpents = [makeSerpent((cellX(7) + 1.5) * TS, (cellY(5) + 1.5) * TS, 0), makeSerpent((cellX(12) + 1.5) * TS, (cellY(8) + 1.5) * TS, Math.PI)];
-    for (const serpent of lv.serpents) pickSerpentTarget(serpent);
+    for (const serpent of lv.serpents) pickSerpentTarget(serpent, lv);
     return captureOriginalTiles(lv);
   }
 
@@ -1899,6 +1995,11 @@
           else if (r < 0.5) lv.tiles[i] = OBSIDIAN;
           else if (r < 0.7) lv.tiles[i] = NICKEL;
           else lv.tiles[i] = BONE;
+        } else if (lv.id === 'stage19') {
+          // Warden's Approach: Vulcanite is rare, with nickel and basalt around it.
+          if (r < 0.03) lv.tiles[i] = VULCANITE;
+          else if (r < 0.6) lv.tiles[i] = NICKEL;
+          else lv.tiles[i] = BASALT;
         } else if (lv.id === 'stage18') {
           // The Hearth of Magma: nickel and iron veins in basalt.
           if (r < 0.35) lv.tiles[i] = NICKEL;
@@ -2006,6 +2107,7 @@
       stage16: [BASALT, OBSIDIAN, NICKEL, BONE],
       stage17: [OBSIDIAN, NICKEL, IRON, BASALT],
       stage18: [NICKEL, IRON, BASALT],
+      stage19: [NICKEL, BASALT, VULCANITE],
       special: [STONE, TITANIUM, IRIDIUM, QUARTZ, MERCURY],
     };
     if (guaranteedOres[lv.id]) {
@@ -2472,11 +2574,18 @@
 
   function pickaxeHits(def) {
     if (!def.hits || !equipment.pickaxe) return null;
-    const power = TOOL_MATERIALS[ITEMS[equipment.pickaxe.item].material].mining;
+    const material = ITEMS[equipment.pickaxe.item].material;
+    // Vulcanite yields only to an obsidian pickaxe, at its full hit count.
+    if (def.vulcanite) return material === 'obsidian' ? def.hits : null;
+    const power = TOOL_MATERIALS[material].mining;
     const t3 = def.hitsByTier ? def.hitsByTier[2] : 1;
-    if (power >= 4) return Math.max(1, t3 - (power - 2));
-    if (def.hitsByTier) return def.hitsByTier[power - 1];
-    return power >= 2 ? 1 : def.hits;
+    let hits;
+    if (power >= 4) hits = Math.max(1, t3 - (power - 2));
+    else if (def.hitsByTier) hits = def.hitsByTier[power - 1];
+    else hits = power >= 2 ? 1 : def.hits;
+    // A Vulcanite pickaxe takes two fewer hits from every ore, never below one.
+    if (material === 'vulcanite') hits = Math.max(1, hits - 2);
+    return hits;
   }
 
   function refreshTierBadges() {
@@ -3260,6 +3369,17 @@
     const stalagmite = level.stalagmites.has(key);
     const t = stalagmite ? STALAGMITE : getTile(tx, ty);
     const def = TILES[t];
+    if (def.vulcanite && !(equipment.pickaxe && ITEMS[equipment.pickaxe.item].material === 'obsidian')) {
+      // Only an obsidian pickaxe can break Vulcanite. Any other pickaxe sparks
+      // off the rock and loses one durability instead.
+      if (!equipment.pickaxe) return;
+      shake(0.45);
+      burst((tx + 0.5) * TS, (ty + 0.5) * TS, 10, ['#ffd27a', '#ff9a3c', '#fff3c4'], 140, 0.35, 0.07);
+      Sound.pickHit();
+      showToast('Vulcanite only yields to an obsidian pickaxe. Sparks cost durability.');
+      useTool('pickaxe');
+      return;
+    }
     const needed = def.magma ? BALANCE.magmaPoolHits : pickaxeHits(def);
     const taken = (level.damage.get(key) || 0) + 1;
 
@@ -3279,6 +3399,7 @@
       setTile(tx, ty, STAIRS_DOWN);
       level.originalTiles[idx(level, tx, ty)] = STAIRS_DOWN;
     } else setTile(tx, ty, secretSeam ? STAIRS_DOWN : FLOOR);
+    if (def.permanentMine) level.originalTiles[idx(level, tx, ty)] = FLOOR;
     useTool('pickaxe');
 
     if (def.drop) {
@@ -4231,17 +4352,17 @@
     return { x, y, angle, targetX: x, targetY: y, retarget: 0, trail };
   }
 
-  function pickSerpentTarget(s) {
+  function pickSerpentTarget(s, area = level) {
     s.retarget = rand(BALANCE.serpentRetargetMin, BALANCE.serpentRetargetMax);
     const margin = 3 * TS;
     for (let attempt = 0; attempt < 30; attempt++) {
       const r = rand(6, 14) * TS, a = rand(0, TAU);
       const x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
-      if (x < margin || y < margin || x > level.w * TS - margin || y > level.h * TS - margin) continue;
+      if (x < margin || y < margin || x > area.w * TS - margin || y > area.h * TS - margin) continue;
       s.targetX = x; s.targetY = y;
       return;
     }
-    s.targetX = level.w * TS / 2; s.targetY = level.h * TS / 2;
+    s.targetX = area.w * TS / 2; s.targetY = area.h * TS / 2;
   }
 
   // Closest distance from a point to any part of the serpent's body.
@@ -5632,6 +5753,32 @@
     return null;
   }
 
+  let vaultHintTimer = 0;
+  // Standing beside Stage 19's Vulcanite door with the Master Key opens it for
+  // good, using up the key. Without the key the door only explains itself.
+  function updateVaultDoor(dt) {
+    if (!level || !level.vaultDoor || state.mode !== 'playing') return;
+    vaultHintTimer = Math.max(0, vaultHintTimer - dt);
+    const doors = level.vaultDoor;
+    if (!doors.some((d) => getTile(d.tx, d.ty) === VAULT_DOOR)) return;
+    const p = playerTile();
+    if (!doors.some((d) => Math.hypot(p.tx - d.tx, p.ty - d.ty) <= 1.5)) return;
+    if (countItem('masterKey') > 0) {
+      removeItem('masterKey', 1);
+      for (const d of doors) {
+        setTile(d.tx, d.ty, STAIRS_DOWN);
+        level.originalTiles[idx(level, d.tx, d.ty)] = STAIRS_DOWN;
+      }
+      showToast('The Master Key turns. The Vulcanite door grinds open.');
+      Sound.stairs();
+      return;
+    }
+    if (vaultHintTimer <= 0) {
+      vaultHintTimer = 4;
+      showToast('A Vulcanite door. Only the Master Key can open it.');
+    }
+  }
+
   function updateTransition(dt) {
     if (resumedStage13Exit) {
       const p = playerTile();
@@ -5644,6 +5791,12 @@
     }
     const target = stairsUnderPlayer();
     if (!target) return;
+    if (target === 'stage20') {
+      // The Warden's chamber is not built yet, so the door stays a dead end for now.
+      state.transitionLock = 2;
+      showToast("The Warden's chamber is not open yet.");
+      return;
+    }
 
     enterLevel(target, target === 'home' ? 'Back at Home Base.' : undefined);
   }
@@ -5668,6 +5821,7 @@
       stage16: { kicker: 'Stage 16', subtitle: "Don't look up. Keep your eyes on deadly arachnids" },
       stage17: { kicker: 'Stage 17', subtitle: 'The ground has begun to soften.' },
       stage18: { kicker: 'Stage 18', subtitle: 'The hearth of magma' },
+      stage19: { kicker: 'Stage 19', subtitle: "The Warden's pulse can be felt from here" },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -5824,6 +5978,7 @@
     if (id === 'stage17' && !levels.stage17) levels.stage17 = buildStage17();
     if (id === 'stage17') refreshMeltingSandsOres(levels.stage17);
     if (id === 'stage18' && !levels.stage18) levels.stage18 = buildStage18();
+    if (id === 'stage19' && !levels.stage19) levels.stage19 = buildStage19();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -5874,7 +6029,8 @@
       spawnY = (exit.ty - 0.6) * TS;
       // Emberstone Descent's way down is covered by basalt, so arriving from
       // Melting Sands places you one tile to the left of the stairs instead.
-      if (prev && ((prev.id === 'stage17' && id === 'stage16') || (prev.id === 'stage18' && id === 'stage17'))) {
+      if (prev && ((prev.id === 'stage17' && id === 'stage16') || (prev.id === 'stage18' && id === 'stage17') ||
+          (prev.id === 'stage19' && id === 'stage18'))) {
         spawnX = (exit.tx - 1 + 0.5) * TS;
         spawnY = (exit.ty + 0.5) * TS;
       }
@@ -6133,6 +6289,7 @@
     updateMelterBursts(dt);
     updateParticles(dt);
     updateTransition(dt);
+    updateVaultDoor(dt);
     updateAreaName(dt);
     updateToast(dt);
 
@@ -6275,6 +6432,8 @@
           if (level.stalagmites.has(tileKey(tx, ty))) drawStalagmite(x, y, tx, ty);
         } else if (t === MAGMA) {
           drawMagmaPool(x, y, h);
+        } else if (t === VAULT_DOOR) {
+          drawVaultDoor(x, y);
         } else if (t === STAIRS_DOWN || t === STAIRS_UP) {
           drawFloor(x, y, tx, ty, h);
           drawStairs(x, y, t === STAIRS_DOWN);
@@ -6288,6 +6447,17 @@
     }
   }
 
+  // The locked Vulcanite door: dark plates, a glowing seam, and a lock.
+  function drawVaultDoor(x, y) {
+    ctx.save();
+    ctx.fillStyle = '#2a0d08'; ctx.fillRect(x, y, TS + 1, TS + 1);
+    ctx.fillStyle = '#7a2a1c'; ctx.fillRect(x + 3, y + 2, TS - 5, TS - 4);
+    ctx.fillStyle = 'rgba(255, 106, 26, 0.55)'; ctx.fillRect(x + TS / 2 - 1.5, y + 2, 3, TS - 4);
+    ctx.fillStyle = '#ffd27a';
+    ctx.beginPath(); ctx.arc(x + TS / 2, y + TS / 2, 3.5, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
   function drawStairCaption(x, y, tx, ty, down) {
     if (Math.hypot(player.x - (tx + 0.5) * TS, player.y - (ty + 0.5) * TS) > 110) return;
     const hidden = down && level.secretTile && tx === level.secretTile.tx && ty === level.secretTile.ty;
@@ -6298,7 +6468,7 @@
       stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
       stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
       stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core',
-      stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central' }[target];
+      stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central', stage19: "Warden's Approach" }[target];
     if (!name) return;
     ctx.save();
     ctx.textAlign = 'center';
@@ -6333,7 +6503,7 @@
       ctx.fillStyle = 'rgba(255, 210, 150, 0.045)';
       ctx.fillRect(x + 3, y + 4 + (h * 12) % 14, 6, 2);
     } else {
-      ctx.fillStyle = level.id === 'stage18' ? (h > 0.5 ? '#6e3024' : '#5c271d')
+      ctx.fillStyle = (level.id === 'stage18' || level.id === 'stage19') ? (h > 0.5 ? '#6e3024' : '#5c271d')
         : level.id === 'stage17' ? (h > 0.5 ? '#5a3224' : '#4a291d')
         : level.id === 'stage16' ? (h > 0.5 ? '#3c1f19' : '#301813')
         : level.id === 'stage15' ? (h > 0.5 ? '#4a2a27' : '#3d2321')
@@ -8087,6 +8257,7 @@
       : level.id === 'stage14' ? 'rgba(15, 8, 8, 0.78)'
       : level.id === 'stage15' ? 'rgba(30, 6, 5, 0.8)'
       : level.id === 'stage16' ? 'rgba(24, 6, 3, 0.84)'
+      : level.id === 'stage19' ? 'rgba(10, 6, 6, 0.25)'
       : level.id === 'stage18' ? 'rgba(48, 16, 10, 0.7)'
       : level.id === 'stage17' ? 'rgba(38, 16, 8, 0.82)'
       : level.id === 'stage6' ? 'rgba(3, 12, 10, 0.7)'
@@ -9323,6 +9494,7 @@
     levels.stage16 = null;
     levels.stage17 = null;
     levels.stage18 = null;
+    levels.stage19 = null;
     levels.special = null;
 
     for (let i = 0; i < inventory.length; i++) inventory[i] = null;
@@ -9510,8 +9682,8 @@
   // One deliberate browser save, plus portable JSON files. A new run never
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
-  const SAVE_VERSION = 18;
-  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, SAVE_VERSION];
+  const SAVE_VERSION = 19;
+  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
   const SAVE_SLOT_COUNT = 3;
@@ -9533,14 +9705,14 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, stage19: buildStage19, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
     stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central', special: 'your current location',
+    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central', stage19: "Warden's Approach", special: 'your current location',
   };
   const WARDEN_SAVE_FIELDS = ['x', 'y', 'hp', 'flash', 'phase', 'action', 'timer', 'attackIndex',
     'angle', 'originX', 'originY', 'travel', 'hit', 'spikeCooldown', 'swordX', 'swordY', 'swordReturning',
@@ -9869,7 +10041,8 @@
   function restorePickup(raw, lv, version) {
     saveObject(raw);
     if (typeof raw.item !== 'string' || !Object.hasOwn(ITEMS, raw.item) || ITEMS[raw.item].isTool ||
-        (version < 14 && ['obsidian', 'bone'].includes(raw.item)) || (version < 15 && raw.item === 'nickel') || (version < 17 && raw.item === 'magma')) saveError();
+        (version < 14 && ['obsidian', 'bone'].includes(raw.item)) || (version < 15 && raw.item === 'nickel') || (version < 17 && raw.item === 'magma') ||
+        (version < 19 && V19_ITEMS.includes(raw.item))) saveError();
     if (!['ground', 'flying'].includes(raw.phase) || !['other', 'mining', 'melter', 'prospector', 'golem'].includes(raw.source)) saveError();
     const p = {
       item: raw.item, count: saveInteger(raw.count, 1, MAX_SAVED_COUNT),
@@ -9901,7 +10074,8 @@
       for (const t of values) {
         if (!Number.isInteger(t) || !Object.hasOwn(TILES, t) || t === STALAGMITE ||
             (version < 9 && t === BASALT) || (version < 14 && (t === OBSIDIAN || t === BONE)) ||
-            (version < 15 && t === NICKEL) || (version < 17 && t === MAGMA)) saveError();
+            (version < 15 && t === NICKEL) || (version < 17 && t === MAGMA) ||
+            (version < 19 && [VULCANITE, VAULT_DOOR, MAGMA_ROCK, KEY_ROCK].includes(t))) saveError();
       }
       if (!legacyHome) return Uint8Array.from(values);
       // Expand an authentic old Home without scaling coordinates. Its old
@@ -10008,6 +10182,12 @@
             ![STAIRS_DOWN, exitCoverTile(lv)].includes(tile)) saveError();
       }
     }
+    if (lv.vaultDoor) {
+      const live = new Set(lv.vaultDoor.map((d) => lv.tiles[idx(lv, d.tx, d.ty)]));
+      const original = new Set(lv.vaultDoor.map((d) => lv.originalTiles[idx(lv, d.tx, d.ty)]));
+      const ok = (set) => set.size === 1 && [VAULT_DOOR, STAIRS_DOWN].includes([...set][0]);
+      if (!ok(live) || !ok(original) || [...live][0] !== [...original][0]) saveError();
+    }
     if (lv.stairsDown && version >= 11 && !(id === 'stage13' && version < 14)) {
       const exit = idx(lv, lv.stairsDown.tx, lv.stairsDown.ty);
       // In a migrated Stage 13, live and reset ore can legitimately differ;
@@ -10039,7 +10219,7 @@
     // Magma Serpents exist only in Volcanic Central, from version 18 saves on.
     lv.serpents = raw.serpents === undefined ? [] : saveArray(raw.serpents, 8).map((s) => {
       saveObject(s);
-      if (lv.id !== 'stage18' || version < 18) saveError();
+      if (!['stage18', 'stage19'].includes(lv.id) || version < 18 || (lv.id === 'stage19' && version < 19)) saveError();
       const x = savePosition(s.x, lv.w * TS), y = savePosition(s.y, lv.h * TS);
       const angle = saveNumber(s.angle, -10, 10);
       const retarget = saveNumber(s.retarget, -10, 60);
@@ -10258,7 +10438,8 @@
       saveObject(cell);
       if (typeof cell.item !== 'string' || !Object.hasOwn(ITEMS, cell.item) ||
           (data.version < 14 && ['obsidian', 'bone', 'obsidianPickaxe', 'boneDagger'].includes(cell.item)) ||
-          (data.version < 15 && cell.item === 'nickel') || (data.version < 17 && cell.item === 'magma')) saveError();
+          (data.version < 15 && cell.item === 'nickel') || (data.version < 17 && cell.item === 'magma') ||
+          (data.version < 19 && V19_ITEMS.includes(cell.item))) saveError();
       const def = ITEMS[cell.item];
       if (def.isTool) {
         if (data.version < 10 || (expectedKind && def.kind !== expectedKind) || saveInteger(cell.count, 1, 1) !== 1) saveError();
@@ -10289,7 +10470,7 @@
         (data.version < 5 && STAGE9_ITEMS.has(item)) || (data.version < 6 && STAGE10_ITEMS.has(item)) ||
         (data.version < 7 && CAVERN_TEMPLE_ITEMS.has(item)) || (data.version < 9 && item === 'basalt') ||
         (data.version < 10 && ['liquidSilver', 'liquidTitanium'].includes(item)) ||
-        (data.version < 14 && ['obsidian', 'bone'].includes(item)) || (data.version < 15 && item === 'nickel') || (data.version < 17 && item === 'magma')) && !Object.hasOwn(rawStorage, item)
+        (data.version < 14 && ['obsidian', 'bone'].includes(item)) || (data.version < 15 && item === 'nickel') || (data.version < 17 && item === 'magma') || (data.version < 19 && V19_ITEMS.includes(item))) && !Object.hasOwn(rawStorage, item)
         ? 0 : saveInteger(rawStorage[item], 0, MAX_SAVED_COUNT)]));
     const hasMercury = nextStorage.mercury > 0 || nextInventory.some((cell) =>
       cell && (cell.item === 'mercury' || (ITEMS[cell.item].isTool && cell.mercury))) ||
@@ -10315,7 +10496,8 @@
         (data.version < 15 && Object.hasOwn(savedAreas, 'stage15')) ||
         (data.version < 16 && Object.hasOwn(savedAreas, 'stage16')) ||
         (data.version < 17 && Object.hasOwn(savedAreas, 'stage17')) ||
-        (data.version < 18 && Object.hasOwn(savedAreas, 'stage18'))) saveError();
+        (data.version < 18 && Object.hasOwn(savedAreas, 'stage18')) ||
+        (data.version < 19 && Object.hasOwn(savedAreas, 'stage19'))) saveError();
     for (const id of Object.keys(AREA_BUILDERS)) {
       nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
@@ -11081,6 +11263,7 @@
     FLOOR, WALL, STONE, COAL, COPPER, IRON, GOLD, SILVER, STALAGMITE, BAUXITE,
     WET, COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, DARKSTONE, BLACK_AMETHYST,
     AMETHYST, MOSSY_STONE, DIAMOND, BASALT, OBSIDIAN, BONE, NICKEL, MAGMA, STAIRS_DOWN, STAIRS_UP,
+    VULCANITE, VAULT_DOOR, MAGMA_ROCK, KEY_ROCK,
     get level() { return level; },
     levels,
     getTile,
@@ -11145,6 +11328,8 @@
     updateGolems,
     refreshMeltingSandsOres,
     buildStage18,
+    buildStage19,
+    updateVaultDoor,
     updateSerpents,
     makeSerpent,
     updateFireZones,
