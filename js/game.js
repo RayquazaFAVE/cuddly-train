@@ -237,6 +237,7 @@
     { id: 'stage15', number: '15', name: 'Journey to the Core' },
     { id: 'stage16', number: '16', name: 'Emberstone Descent' },
     { id: 'stage17', number: '17', name: 'Melting Sands' },
+    { id: 'stage18', number: '18', name: 'Volcanic Central' },
   ];
 
   /* -------------------------------------------------------------- balance */
@@ -311,6 +312,12 @@
     // Charred Skeleton Prospector: a fire bomb hits for 10 on landing, leaves a 3x3 fire
     // zone for 5 seconds that burns 5 HP per second, and is thrown at disabled Magma Golems within 8 tiles.
     fireBombDamage: 10, fireTickDamage: 5, fireZoneDuration: 5, charredGolemThrowRange: 8 * TS,
+    // Magma Serpent: a fifteen-tile, two-tile-wide roamer that phases through walls.
+    // Its roaming speed is an assumption (the spec gives none).
+    serpentLength: 15 * TS, serpentHalfWidth: TS, serpentSpeed: 1.5 * TS, serpentTouchDamage: 100,
+    // A Magma Golem a serpent runs into is reactivated into a frenzy: twice as fast,
+    // unable to deactivate. When it ends the golem is disabled for twice the usual time.
+    golemFrenzyTime: 15, golemFrenzySpeed: 2, golemFrenzyDisabledMultiplier: 2,
     // Cinder Scorpion: thirteen Titanium Sword hits (35 each). Pincers hit
     // hard but slowly; the tail is lighter, quicker, and reaches three tiles.
     scorpionHp: 455, scorpionSpeed: 100, scorpionRadius: 12, scorpionDetect: 5 * TS,
@@ -736,6 +743,7 @@
       elevators: [], // floor-level lift entrances beside the stairs
       pickups: [], // uncollected drops stay in their own level
       prospectors: [], // their collected ore remains with them between visits
+      serpents: [], // Magma Serpents roam their own level and never chase the player
       dynamites: [],
       explosions: [],
       boneProjectiles: [],
@@ -818,7 +826,7 @@
   function exitCoverTile(lv) {
     if (lv.id === 'stage9' || lv.id === 'stage10') return DARKSTONE;
     if (lv.id === 'stage12') return MOSSY_STONE;
-    if (lv.id === 'stage13' || lv.id === 'stage16') return BASALT;
+    if (lv.id === 'stage13' || lv.id === 'stage16' || lv.id === 'stage18') return BASALT;
     return STONE;
   }
 
@@ -1625,7 +1633,7 @@
     lv.stairsUp = { tx: 6, ty: 6 }; lv.upTarget = 'stage16';
     lv.tiles[idx(lv, 6, 6)] = STAIRS_UP;
     lv.spawn = { x: 6.5 * TS, y: 7.6 * TS };
-    lv.stairsDown = { tx: 74, ty: 28 }; lv.downTarget = null;
+    lv.stairsDown = { tx: 74, ty: 28 }; lv.downTarget = 'stage18';
     lv.tiles[idx(lv, 74, 28)] = STAIRS_DOWN;
     seedOre(lv, 6, 6);
     // Two-by-two magma pools, placed only on open floor.
@@ -1640,6 +1648,44 @@
       [60, 40, 1.9], [24, 46, 2.7], [6, 30, 1.4]]) {
       if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
     }
+    return captureOriginalTiles(lv);
+  }
+
+  // The Hearth of Magma: reddish ground, more magma pools that never block a path,
+  // and two Magma Serpents roaming through the rock.
+  function buildStage18() {
+    const lv = makeLevel('stage18', 'Volcanic Central', 82, 58, false);
+    carveRect(lv, 4, 4, 12, 9);
+    carveRect(lv, 9, 13, 4, 7);
+    carveRect(lv, 4, 20, 16, 14);
+    carveRect(lv, 20, 22, 8, 4);
+    carveRect(lv, 28, 12, 26, 22);
+    carveRect(lv, 54, 18, 4, 4);
+    carveRect(lv, 58, 14, 18, 20);
+    carveRect(lv, 36, 34, 4, 6);
+    carveRect(lv, 30, 40, 20, 12);
+    carveRect(lv, 50, 4, 20, 8);
+    carveRect(lv, 54, 12, 4, 6);
+    lv.stairsUp = { tx: 6, ty: 6 }; lv.upTarget = 'stage17';
+    lv.tiles[idx(lv, 6, 6)] = STAIRS_UP;
+    lv.spawn = { x: 6.5 * TS, y: 7.6 * TS };
+    lv.stairsDown = { tx: 74, ty: 28 }; lv.downTarget = null;
+    lv.tiles[idx(lv, 74, 28)] = STAIRS_DOWN;
+    seedOre(lv, 6, 6);
+    for (const [px, py] of [[7, 23], [11, 27], [15, 22], [31, 15], [36, 21], [41, 30], [46, 15],
+      [48, 27], [62, 20], [68, 31], [23, 23], [33, 38], [40, 44], [52, 42], [64, 37], [8, 33],
+      [56, 6], [62, 9], [66, 6], [52, 9], [38, 25], [26, 16]]) {
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        const at = idx(lv, px + dx, py + dy);
+        if (lv.tiles[at] === FLOOR) lv.tiles[at] = MAGMA;
+      }
+    }
+    for (const [tx, ty, phase] of [[13, 10, 0.3], [30, 25, 1.1], [56, 22, 2.2], [44, 36, 0.6],
+      [60, 40, 1.9], [24, 46, 2.7], [6, 30, 1.4], [58, 8, 0.9]]) {
+      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
+    }
+    lv.serpents = [makeSerpent(40.5 * TS, 45.5 * TS), makeSerpent(64.5 * TS, 9.5 * TS)];
+    for (const serpent of lv.serpents) pickSerpentTarget(serpent);
     return captureOriginalTiles(lv);
   }
 
@@ -1833,6 +1879,11 @@
           else if (r < 0.5) lv.tiles[i] = OBSIDIAN;
           else if (r < 0.7) lv.tiles[i] = NICKEL;
           else lv.tiles[i] = BONE;
+        } else if (lv.id === 'stage18') {
+          // The Hearth of Magma: nickel and iron veins in basalt.
+          if (r < 0.35) lv.tiles[i] = NICKEL;
+          else if (r < 0.7) lv.tiles[i] = IRON;
+          else lv.tiles[i] = BASALT;
         } else if (lv.id === 'stage17') {
           // Melting Sands: obsidian, nickel and iron veins in basalt. No stone.
           if (r < 0.3) lv.tiles[i] = OBSIDIAN;
@@ -1934,6 +1985,7 @@
       stage15: [BASALT, OBSIDIAN, NICKEL, BONE],
       stage16: [BASALT, OBSIDIAN, NICKEL, BONE],
       stage17: [OBSIDIAN, NICKEL, IRON, BASALT],
+      stage18: [NICKEL, IRON, BASALT],
       special: [STONE, TITANIUM, IRIDIUM, QUARTZ, MERCURY],
     };
     if (guaranteedOres[lv.id]) {
@@ -4120,7 +4172,7 @@
       moveLimit: magma ? BALANCE.magmaGolemMoveLimit : ancient ? BALANCE.ancientGolemMoveLimit : BALANCE.golemMoveLimit,
       detect: BALANCE.golemDetect, dead: false, flash: 0,
       attackCd: 0, knockX: 0, knockY: 0,
-      facing: 0, walk: 0, chasing: false, moved: 0, disabled: 0,
+      facing: 0, walk: 0, chasing: false, moved: 0, disabled: 0, frenzy: 0,
       wanderAngle: rand(0, TAU), wanderTimer: rand(0.8, 2.4),
       chaseRoute: [], chaseRouteIndex: 0, chaseGoal: '', chasePathTimer: 0,
       stuckTime: 0,
@@ -4128,7 +4180,7 @@
   }
 
   function spawnGolemAwayFromPlayer() {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'stage17', 'special'].includes(level.id)) return null;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'stage17', 'stage18', 'special'].includes(level.id)) return null;
     const p = playerTile();
     for (let attempt = 0; attempt < 90; attempt++) {
       const tx = randInt(1, level.w - 2), ty = randInt(1, level.h - 2);
@@ -4138,7 +4190,7 @@
       const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
       if (collidesAt(x, y, BALANCE.golemRadius)) continue;
       const golem = makeGolem(x, y, level.id === 'special', tierDamage(), false, level.id === 'stage13',
-        level.id === 'stage15' || level.id === 'stage16' || level.id === 'stage17');
+        level.id === 'stage15' || level.id === 'stage16' || level.id === 'stage17' || level.id === 'stage18');
       golems.push(golem);
       burst(x, y, 9, golem.magma ? ['#7a2e22', '#ff8a3d', '#ffd08a'] : golem.mercury ? ['#8cb7bb', '#daf6ed', '#73c8d1'] : ['#766d63', '#b5a696', '#d4b290'], 65, 0.4, 0.08);
       return golem;
@@ -4146,8 +4198,69 @@
     return null;
   }
 
+  // Magma Serpents roam the level, phasing through walls. They never chase the
+  // player and have no rest state. Touching one deals 100 damage. A serpent that
+  // runs into a Magma Golem (active or deactivated) reactivates it into a frenzy.
+  function makeSerpent(x, y) {
+    return { x, y, angle: 0, targetX: x, targetY: y };
+  }
+
+  function pickSerpentTarget(s) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const tx = randInt(2, level.w - 3), ty = randInt(2, level.h - 3);
+      const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
+      if (Math.hypot(x - s.x, y - s.y) < 8 * TS) continue;
+      s.targetX = x; s.targetY = y;
+      return;
+    }
+    s.targetX = level.w * TS / 2; s.targetY = level.h * TS / 2;
+  }
+
+  function serpentSegment(s) {
+    const length = BALANCE.serpentLength;
+    return { ax: s.x - Math.cos(s.angle) * length, ay: s.y - Math.sin(s.angle) * length, bx: s.x, by: s.y };
+  }
+
+  function distanceToSegment(px, py, seg) {
+    const dx = seg.bx - seg.ax, dy = seg.by - seg.ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? clamp(((px - seg.ax) * dx + (py - seg.ay) * dy) / len2, 0, 1) : 0;
+    return Math.hypot(px - (seg.ax + dx * t), py - (seg.ay + dy * t));
+  }
+
+  function reactivateGolemBySerpent(golem) {
+    if (golem.frenzy > 0) return; // already in a frenzy: nothing to restart
+    golem.disabled = 0; golem.moved = 0; golem.knockX = golem.knockY = 0;
+    golem.frenzy = BALANCE.golemFrenzyTime;
+    burst(golem.x, golem.y, 6, ['#ffb347', '#ff6a3d'], 90, 0.3, 0.08);
+    floaters.push({ x: golem.x, y: golem.y - golem.r - 16, text: 'Reactivated!',
+      color: '#ffb347', life: 1, maxLife: 1, vy: -28 });
+  }
+
+  function updateSerpents(dt) {
+    if (!level.serpents || !level.serpents.length) return;
+    for (const s of level.serpents) {
+      let dx = s.targetX - s.x, dy = s.targetY - s.y;
+      if (Math.hypot(dx, dy) < TS) { pickSerpentTarget(s); dx = s.targetX - s.x; dy = s.targetY - s.y; }
+      const distance = Math.hypot(dx, dy) || 1;
+      const step = Math.min(BALANCE.serpentSpeed * dt, distance);
+      s.angle = Math.atan2(dy, dx);
+      s.x += (dx / distance) * step;
+      s.y += (dy / distance) * step;
+      const seg = serpentSegment(s);
+      for (const golem of golems) {
+        if (!golem.magma || golem.dead) continue;
+        if (distanceToSegment(golem.x, golem.y, seg) > BALANCE.golemRadius + BALANCE.serpentHalfWidth) continue;
+        reactivateGolemBySerpent(golem);
+      }
+      if (state.mode === 'playing' && distanceToSegment(player.x, player.y, seg) < BALANCE.playerRadius + BALANCE.serpentHalfWidth) {
+        hurtPlayer(BALANCE.serpentTouchDamage, Math.atan2(player.y - s.y, player.x - s.x));
+      }
+    }
+  }
+
   function updateGolems(dt) {
-    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'stage17', 'special'].includes(level.id)) return;
+    if (!['stage5', 'stage7', 'stage12', 'stage13', 'stage15', 'stage16', 'stage17', 'stage18', 'special'].includes(level.id)) return;
     if (golems.filter((golem) => !golem.dead && !golem.shrine).length < BALANCE.maxGolems) {
       level.golemTimer -= dt;
       if (level.golemTimer <= 0) {
@@ -4161,6 +4274,19 @@
       if (golem.dead) { golems.splice(i, 1); continue; }
       golem.flash = Math.max(0, golem.flash - dt);
       golem.attackCd = Math.max(0, golem.attackCd - dt);
+      if (golem.frenzy > 0) {
+        // Frenzy: cannot deactivate, so the travel limit is kept clear every frame.
+        golem.frenzy = Math.max(0, golem.frenzy - dt);
+        golem.moved = 0;
+        if (golem.frenzy <= 0) {
+          golem.frenzy = 0;
+          golem.disabled = BALANCE.golemDisabledTime * BALANCE.golemFrenzyDisabledMultiplier;
+          golem.knockX = golem.knockY = 0;
+          floaters.push({ x: golem.x, y: golem.y - golem.r - 16, text: 'Disabled!',
+            color: '#d9ecf2', life: 1, maxLife: 1, vy: -28 });
+          continue;
+        }
+      }
       if (golem.disabled > 0) {
         golem.disabled = Math.max(0, golem.disabled - dt);
         if (golem.disabled < 1e-9) golem.disabled = 0;
@@ -4171,7 +4297,7 @@
       const dx = player.x - golem.x, dy = player.y - golem.y;
       const distance = Math.hypot(dx, dy);
       golem.chasing = distance <= golem.detect;
-      let direction, speed = golem.speed * poisonSpeed(golem);
+      let direction, speed = golem.speed * poisonSpeed(golem) * (golem.frenzy > 0 ? BALANCE.golemFrenzySpeed : 1);
       if (golem.chasing) {
         direction = chaseDirection(golem, dt);
         golem.wanderTimer = 0;
@@ -5508,6 +5634,7 @@
       stage15: { kicker: 'Stage 15', subtitle: 'The Core is within reach' },
       stage16: { kicker: 'Stage 16', subtitle: "Don't look up. Keep your eyes on deadly arachnids" },
       stage17: { kicker: 'Stage 17', subtitle: 'The ground has begun to soften.' },
+      stage18: { kicker: 'Stage 18', subtitle: 'The hearth of magma' },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -5663,6 +5790,7 @@
     if (id === 'stage16' && !levels.stage16) levels.stage16 = buildStage16();
     if (id === 'stage17' && !levels.stage17) levels.stage17 = buildStage17();
     if (id === 'stage17') refreshMeltingSandsOres(levels.stage17);
+    if (id === 'stage18' && !levels.stage18) levels.stage18 = buildStage18();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -5713,7 +5841,7 @@
       spawnY = (exit.ty - 0.6) * TS;
       // Emberstone Descent's way down is covered by basalt, so arriving from
       // Melting Sands places you one tile to the left of the stairs instead.
-      if (prev && prev.id === 'stage17' && id === 'stage16') {
+      if (prev && ((prev.id === 'stage17' && id === 'stage16') || (prev.id === 'stage18' && id === 'stage17'))) {
         spawnX = (exit.tx - 1 + 0.5) * TS;
         spawnY = (exit.ty + 0.5) * TS;
       }
@@ -5951,6 +6079,7 @@
     if (state.mode !== 'playing') return;
     updateGolemShrine(dt);
     updateGolems(dt);
+    updateSerpents(dt);
     if (state.mode !== 'playing') return;
     updateGhosts(dt);
     if (state.mode !== 'playing') return;
@@ -6077,6 +6206,7 @@
     drawMoles(ox, oy);
     drawSpiders(ox, oy);
     drawGolems(ox, oy);
+    drawSerpents(ox, oy);
     drawProspectors(ox, oy);
     drawGhosts(ox, oy);
     drawGraveDiggers(ox, oy);
@@ -6135,7 +6265,7 @@
       stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
       stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
       stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core',
-      stage16: 'Emberstone Descent', stage17: 'Melting Sands' }[target];
+      stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central' }[target];
     if (!name) return;
     ctx.save();
     ctx.textAlign = 'center';
@@ -6170,7 +6300,8 @@
       ctx.fillStyle = 'rgba(255, 210, 150, 0.045)';
       ctx.fillRect(x + 3, y + 4 + (h * 12) % 14, 6, 2);
     } else {
-      ctx.fillStyle = level.id === 'stage17' ? (h > 0.5 ? '#5a3224' : '#4a291d')
+      ctx.fillStyle = level.id === 'stage18' ? (h > 0.5 ? '#6e3024' : '#5c271d')
+        : level.id === 'stage17' ? (h > 0.5 ? '#5a3224' : '#4a291d')
         : level.id === 'stage16' ? (h > 0.5 ? '#3c1f19' : '#301813')
         : level.id === 'stage15' ? (h > 0.5 ? '#4a2a27' : '#3d2321')
         : level.id === 'stage14' ? (h > 0.5 ? '#413936' : '#37312f')
@@ -7262,6 +7393,36 @@
     }
   }
 
+  function drawSerpents(ox, oy) {
+    if (!level.serpents) return;
+    for (const s of level.serpents) {
+      const seg = serpentSegment(s);
+      const x = s.x + ox, y = s.y + oy, tx = seg.ax + ox, ty = seg.ay + oy;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#7a2412';
+      ctx.lineWidth = 2 * TS;
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
+      ctx.strokeStyle = '#ff6a1a';
+      ctx.lineWidth = TS * 0.6;
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
+      ctx.fillStyle = '#ffb347';
+      for (let i = 1; i < 15; i += 2) {
+        const f = i / 15;
+        ctx.beginPath(); ctx.arc(tx + (x - tx) * f, ty + (y - ty) * f, 3, 0, TAU); ctx.fill();
+      }
+      ctx.fillStyle = '#8a2a14';
+      ctx.beginPath(); ctx.arc(x, y, TS, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffe08a';
+      for (const side of [-0.45, 0.45]) {
+        const ex = x + Math.cos(s.angle) * TS * 0.5 - Math.sin(s.angle) * TS * side;
+        const ey = y + Math.sin(s.angle) * TS * 0.5 + Math.cos(s.angle) * TS * side;
+        ctx.beginPath(); ctx.arc(ex, ey, 3, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   function drawGolems(ox, oy) {
     for (const scorpion of scorpions) {
       if (scorpion.dead) continue;
@@ -7866,6 +8027,7 @@
       : level.id === 'stage14' ? 'rgba(15, 8, 8, 0.78)'
       : level.id === 'stage15' ? 'rgba(30, 6, 5, 0.8)'
       : level.id === 'stage16' ? 'rgba(24, 6, 3, 0.84)'
+      : level.id === 'stage18' ? 'rgba(48, 16, 10, 0.7)'
       : level.id === 'stage17' ? 'rgba(38, 16, 8, 0.82)'
       : level.id === 'stage6' ? 'rgba(3, 12, 10, 0.7)'
       : level.id === 'special' ? 'rgba(3, 9, 13, 0.76)'
@@ -9100,6 +9262,7 @@
     levels.stage15 = null;
     levels.stage16 = null;
     levels.stage17 = null;
+    levels.stage18 = null;
     levels.special = null;
 
     for (let i = 0; i < inventory.length; i++) inventory[i] = null;
@@ -9287,8 +9450,8 @@
   // One deliberate browser save, plus portable JSON files. A new run never
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
-  const SAVE_VERSION = 17;
-  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, SAVE_VERSION];
+  const SAVE_VERSION = 18;
+  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
   const SAVE_SLOT_COUNT = 3;
@@ -9310,14 +9473,14 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
     stage9: 'Pitch-Black Depths', stage10: "Warden's Core", stage11: 'Amethyst Cavern',
-    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', stage17: 'Melting Sands', special: 'your current location',
+    stage12: 'Ancient Temple', stage13: 'Ancient Mine', stage14: 'Steaming Stones', stage15: 'Journey to the Core', stage16: 'Emberstone Descent', stage17: 'Melting Sands', stage18: 'Volcanic Central', special: 'your current location',
   };
   const WARDEN_SAVE_FIELDS = ['x', 'y', 'hp', 'flash', 'phase', 'action', 'timer', 'attackIndex',
     'angle', 'originX', 'originY', 'travel', 'hit', 'spikeCooldown', 'swordX', 'swordY', 'swordReturning',
@@ -9384,6 +9547,7 @@
     if (kind === 'spider') { saved.crabock = enemy.crabock; saved.venom = enemy.venom; }
     if (kind === 'golem') { saved.mercury = enemy.mercury; saved.shrine = enemy.shrine; saved.ancient = enemy.ancient; saved.maxHp = enemy.maxHp; }
     if (kind === 'golem' && enemy.magma) saved.magma = true;
+    if (kind === 'golem' && enemy.magma && enemy.frenzy > 0) saved.frenzy = enemy.frenzy;
     if (kind === 'graveDigger') { saved.graveIndex = enemy.graveIndex; saved.provoked = enemy.provoked; }
     if (kind === 'infectedSkeleton') { saved.graveIndex = enemy.graveIndex; saved.hidden = enemy.hidden; saved.normal = enemy.kind === 'skeleton'; }
     if (kind === 'mole') { saved.lastTile = enemy.lastTile; saved.inWall = enemy.inWall; }
@@ -9418,6 +9582,8 @@
       dynamites: lv.dynamites.map((d) => ({ fromX: d.fromX, fromY: d.fromY, x: d.x, y: d.y,
         targetX: d.targetX, targetY: d.targetY, age: d.age, skeleton: !!d.skeleton, ...(d.fire ? { fire: true } : {}), ...(d.golemShot ? { golemShot: true } : {}) })),
       explosions: lv.explosions.map((e) => ({ x: e.x, y: e.y, age: e.age, duration: e.duration, skeleton: !!e.skeleton })),
+      ...(lv.serpents && lv.serpents.length ? { serpents: lv.serpents.map((s) => ({ x: s.x, y: s.y, angle: s.angle,
+        targetX: s.targetX, targetY: s.targetY })) } : {}),
       boneProjectiles: lv.boneProjectiles.map((b) => ({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, age: b.age })),
       shrine: lv.golemShrine ? { activated: lv.shrineActivated, cooldown: lv.shrineCooldown } : null,
       timers: Object.fromEntries(AREA_TIMERS.map((name) => [name, lv[name]])),
@@ -9559,7 +9725,7 @@
       if (magma && version < 15) saveError();
       if ((shrine && (mercury || lv.id !== 'stage12' || !lv.golemShrine)) ||
           (ancient && (lv.id !== 'stage13' || mercury || shrine || magma)) ||
-          (magma && (!['stage15', 'stage16', 'stage17'].includes(lv.id) || mercury || shrine || ancient))) saveError();
+          (magma && (!['stage15', 'stage16', 'stage17', 'stage18'].includes(lv.id) || mercury || shrine || ancient))) saveError();
       const base = mercury ? BALANCE.mercuryGolemHp : BALANCE.golemHp;
       const multiplier = shrine ? BALANCE.shrineGolemMultiplier : 1;
       let armour = legacyArmour;
@@ -9576,6 +9742,10 @@
         if (!allowed.some((amount) => Math.abs(amount - armour) < 1e-8)) saveError();
       } else if (saveNumber(raw.hp) > base / 2) saveError();
       enemy = makeGolem(x, y, mercury, armour, shrine, ancient, magma);
+      if (raw.frenzy !== undefined) {
+        if (!magma || version < 18) saveError();
+        enemy.frenzy = saveNumber(raw.frenzy, 0, BALANCE.golemFrenzyTime);
+      }
     } else {
       const skeleton = version >= 8 ? saveBoolean(raw.skeleton) : false;
       const charred = version >= 17 && raw.charred !== undefined ? saveBoolean(raw.charred) : false;
@@ -9590,7 +9760,7 @@
     if (version < 6 && !['ghost', 'graveDigger', 'infectedSkeleton'].includes(kind)) enemy.hp *= 2;
     if (enemy.hp <= 0 || enemy.hp > enemy.maxHp) saveError();
     if (kind === 'golem' && (enemy.moved < 0 || enemy.moved > enemy.moveLimit ||
-        enemy.disabled < 0 || enemy.disabled > BALANCE.golemDisabledTime)) saveError();
+        enemy.disabled < 0 || enemy.disabled > BALANCE.golemDisabledTime * BALANCE.golemFrenzyDisabledMultiplier)) saveError();
     if (kind === 'ghost' && (!['stage8', 'stage9'].includes(lv.id) || enemy.dashRemaining < 0 ||
         enemy.dashRemaining > BALANCE.ghostDashDistance || enemy.dashCooldown < 0 ||
         enemy.dashCooldown > BALANCE.ghostDashCooldown || Math.abs(enemy.dashX) > 1 || Math.abs(enemy.dashY) > 1 ||
@@ -9805,6 +9975,13 @@
     }
     if (isSolidInLevel(lv, Math.floor(lv.spawn.x / TS), Math.floor(lv.spawn.y / TS))) saveError();
     lv.pickups = saveArray(raw.pickups, 10000).map((p) => restorePickup(p, lv, version));
+    // Magma Serpents exist only in Volcanic Central, from version 18 saves on.
+    lv.serpents = raw.serpents === undefined ? [] : saveArray(raw.serpents, 8).map((s) => {
+      saveObject(s);
+      if (lv.id !== 'stage18' || version < 18) saveError();
+      return { x: savePosition(s.x, lv.w * TS), y: savePosition(s.y, lv.h * TS), angle: saveNumber(s.angle, -10, 10),
+        targetX: savePosition(s.targetX, lv.w * TS), targetY: savePosition(s.targetY, lv.h * TS) };
+    });
     lv.prospectors = saveArray(raw.prospectors, 1024).map((p) => restoreEnemy(p, 'prospector', lv, version));
     lv.dynamites = saveArray(raw.dynamites, 1024).map((d) => {
       saveObject(d);
@@ -10066,7 +10243,8 @@
         (data.version < 14 && Object.hasOwn(savedAreas, 'stage14')) ||
         (data.version < 15 && Object.hasOwn(savedAreas, 'stage15')) ||
         (data.version < 16 && Object.hasOwn(savedAreas, 'stage16')) ||
-        (data.version < 17 && Object.hasOwn(savedAreas, 'stage17'))) saveError();
+        (data.version < 17 && Object.hasOwn(savedAreas, 'stage17')) ||
+        (data.version < 18 && Object.hasOwn(savedAreas, 'stage18'))) saveError();
     for (const id of Object.keys(AREA_BUILDERS)) {
       nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
@@ -10895,6 +11073,9 @@
     updateDynamites,
     updateGolems,
     refreshMeltingSandsOres,
+    buildStage18,
+    updateSerpents,
+    makeSerpent,
     updateFireZones,
     updateProspectors,
     bombableGolem,
