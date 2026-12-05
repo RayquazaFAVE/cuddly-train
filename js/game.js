@@ -5748,17 +5748,17 @@
   }
 
   function damageOverTime(enemy, damage) {
-    if (enemy.kind === 'mole') damageMole(enemy, damage, 0, true);
-    else if (enemy.kind === 'spider' || enemy.kind === 'crabock') damageSpider(enemy, damage, 0, true);
-    else if (enemy.kind === 'scorpion') damageScorpion(enemy, damage, 0, true);
-    else if (enemy.kind === 'golem') damageGolem(enemy, damage, 0, true);
-    else if (enemy.kind === 'prospector') damageProspector(enemy, damage, 0, true);
-    else if (enemy.kind === 'graveDigger') damageGraveDigger(enemy, damage, 0, false, true);
-    else if (enemy.kind === 'infectedSkeleton' || enemy.kind === 'skeleton') damageInfectedSkeleton(enemy, damage, 0, true);
+    if (enemy.kind === 'mole') damageMole(enemy, damage, 0, false);
+    else if (enemy.kind === 'spider' || enemy.kind === 'crabock') damageSpider(enemy, damage, 0, false);
+    else if (enemy.kind === 'scorpion') damageScorpion(enemy, damage, 0, false);
+    else if (enemy.kind === 'golem') damageGolem(enemy, damage, 0, false);
+    else if (enemy.kind === 'prospector') damageProspector(enemy, damage, 0, false);
+    else if (enemy.kind === 'graveDigger') damageGraveDigger(enemy, damage, 0, false, false);
+    else if (enemy.kind === 'infectedSkeleton' || enemy.kind === 'skeleton') damageInfectedSkeleton(enemy, damage, 0, false);
     else if (enemy.kind === 'warden') damageWarden(enemy, damage);
     else if (enemy.kind === 'magmaWarden') damageMagmaWarden(enemy, damage);
     else if (enemy.kind === 'ghost') damageGhost(enemy, damage, 0);
-    else if (enemy.kind !== 'serpent') damageSlime(enemy, damage, 0, true);
+    else if (enemy.kind !== 'serpent') damageSlime(enemy, damage, 0, false);
   }
 
   // Ignition burns for ten percent of maximum health per second, in whole-second ticks.

@@ -9237,3 +9237,13 @@ test("the Treasury holds every ore except Magma and Mercury, in three-by-three c
   assert.equal(lv.stalagmites.size, 9, 'the calcite chunk sits on the floor as stalagmites');
   assert.equal(g.golems.length + g.slimes.length + g.moles.length, 0, 'no enemies in the Treasury');
 });
+
+test('ignition burns without applying poison', () => {
+  const { game: g, step } = freshRun('stage15');
+  const slime = g.makeSlime(g.player.x + 300, g.player.y, false);
+  g.slimes.push(slime);
+  g.igniteEnemy(slime, 2);
+  step(60, 50);
+  assert.equal(slime.poisonTime > 0, false, 'ignition does not poison');
+  assert.ok(slime.hp < slime.maxHp || slime.dead, 'but it still burns');
+});
