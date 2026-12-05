@@ -8567,6 +8567,12 @@ test('going up from Melting Sands to Emberstone Descent lands one tile left of t
 });
 
 // Stage 18, Volcanic Central: Magma Serpents and golem frenzy.
+// Places a serpent with its body trailing straight behind the head.
+function placeSerpent(s, x, y, angle) {
+  s.x = x; s.y = y; s.angle = angle;
+  s.trail = Array.from({ length: 30 }, (_, i) => ({ x: x - Math.cos(angle) * 16 * (i + 1), y: y - Math.sin(angle) * 16 * (i + 1) }));
+}
+
 test('Volcanic Central is built with its name, two Magma Serpents and reachable exits', () => {
   const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
   const area = g.buildStage18();
@@ -8614,7 +8620,7 @@ test('touching a Magma Serpent deals 100 damage', () => {
   const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
   g.start(); g.enterLevel('stage18'); suppressNewEnemySpawns(g.level);
   const s = g.level.serpents[0];
-  s.x = 40 * 32; s.y = 40 * 32; s.angle = 0; s.targetX = s.x + 10 * 32; s.targetY = s.y;
+  s.x = 40 * 32; s.y = 40 * 32; placeSerpent(s, s.x, s.y, 0); s.targetX = s.x + 10 * 32; s.targetY = s.y;
   g.player.x = s.x - 3 * 32; g.player.y = s.y; // on the body, behind the head
   g.state.invuln = 0; g.state.hp = 300;
   g.updateSerpents(0.01);
@@ -8625,7 +8631,7 @@ test('a Magma Serpent that runs into a deactivated Magma Golem reactivates it in
   const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
   g.start(); g.enterLevel('stage18'); suppressNewEnemySpawns(g.level);
   const s = g.level.serpents[0];
-  s.x = 40 * 32; s.y = 40 * 32; s.angle = 0; s.targetX = s.x + 10 * 32; s.targetY = s.y;
+  s.x = 40 * 32; s.y = 40 * 32; placeSerpent(s, s.x, s.y, 0); s.targetX = s.x + 10 * 32; s.targetY = s.y;
   const golem = g.makeGolem(s.x - 6 * 32, s.y, false, 0, false, false, true);
   golem.disabled = 2; golem.moved = 25; g.golems.length = 0; g.golems.push(golem);
   g.player.x = 6.5 * 32; g.player.y = 7.6 * 32;
@@ -8640,11 +8646,11 @@ test('a Magma Golem in frenzy walks twice as fast', () => {
   g.start(); g.enterLevel('stage18'); suppressNewEnemySpawns(g.level);
   g.player.x = 6.5 * 32; g.player.y = 7.6 * 32;
   const walk = (frenzy) => {
-    const golem = g.makeGolem(40 * 32, 22 * 32, false, 0, false, false, true);
+    const golem = g.makeGolem(38.5 * 32, 23.5 * 32, false, 0, false, false, true);
     golem.wanderTimer = 10; golem.wanderAngle = 0; golem.frenzy = frenzy;
     g.golems.length = 0; g.golems.push(golem);
     g.updateGolems(0.1);
-    return golem.x - 40 * 32;
+    return golem.x - 38.5 * 32;
   };
   const normal = walk(0), fast = walk(g.BALANCE.golemFrenzyTime);
   assert.ok(normal > 0);
@@ -8705,4 +8711,73 @@ test('going up from Volcanic Central to Melting Sands lands one tile left of the
   assert.equal(g.player.x, (tx + 0.5) * 32);
   assert.equal(g.player.y, (ty + 0.5) * 32);
   assert.equal(g.isSolid(tx, ty), false, 'the arrival tile is open floor');
+});
+
+test('a Magma Serpent is a segmented body fifteen tiles long, and moves faster than before', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage18');
+  const s = g.level.serpents[0];
+  assert.equal(s.trail.length * g.BALANCE.serpentTrailSpacing, 15 * 32, 'the body trail spans fifteen tiles');
+  assert.equal(g.BALANCE.serpentPieces, 5, 'the body is split into pieces');
+  assert.equal(g.BALANCE.serpentSpeed, 2 * 32, 'two tiles a second, up from one and a half');
+});
+
+test('a Magma Serpent turns often and never runs straight for long', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage18'); suppressNewEnemySpawns(g.level);
+  const s = g.level.serpents[0];
+  g.player.x = 6.5 * 32; g.player.y = 7.6 * 32;
+  let changes = 0, lastTarget = `${s.targetX},${s.targetY}`;
+  for (let t = 0; t < 12 / 0.05; t++) {
+    g.updateSerpents(0.05);
+    const key = `${s.targetX},${s.targetY}`;
+    if (key !== lastTarget) { changes++; lastTarget = key; }
+    assert.ok(s.x > 0 && s.y > 0 && s.x < g.level.w * 32 && s.y < g.level.h * 32, 'it stays on the map');
+  }
+  assert.ok(changes >= 4, `expected at least four new wander points in twelve seconds, found ${changes}`);
+});
+
+test('a Magma Serpent bends its body as its head turns', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage18'); suppressNewEnemySpawns(g.level);
+  const s = g.level.serpents[0];
+  placeSerpent(s, 40 * 32, 40 * 32, 0);
+  s.targetX = 40 * 32; s.targetY = 30 * 32; s.retarget = 99; // turn ninety degrees north
+  g.player.x = 6.5 * 32; g.player.y = 7.6 * 32;
+  for (let t = 0; t < 30; t++) g.updateSerpents(0.05);
+  assert.ok(Math.abs(s.angle + Math.PI / 2) < 0.2, 'the head has turned north');
+  const tail = s.trail[s.trail.length - 1], head = s;
+  const chord = Math.hypot(tail.x - head.x, tail.y - head.y);
+  let deviation = 0;
+  for (const p of s.trail) {
+    const cross = Math.abs((tail.x - head.x) * (head.y - p.y) - (head.x - p.x) * (tail.y - head.y)) / chord;
+    deviation = Math.max(deviation, cross);
+  }
+  assert.ok(deviation > 0.5 * 32, `the body should bend, but it sits within ${deviation.toFixed(1)} px of a straight line`);
+});
+
+test('Volcanic Central is a tunnel labyrinth of tight, winding corridors', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  const area = g.buildStage18();
+  let open = 0;
+  for (const t of area.tiles) if (!g.TILES[t].solid) open++;
+  const share = open / area.tiles.length;
+  assert.ok(share > 0.2 && share < 0.6, `about half the rock is carved into tunnels, found ${(share * 100).toFixed(0)}%`);
+  assertExitReachable(g, area);
+});
+
+test('a saved Magma Serpent keeps its body trail and turn timer', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage18'); suppressNewEnemySpawns(g.level);
+  const s = g.level.serpents[0];
+  for (let t = 0; t < 40; t++) g.updateSerpents(0.05);
+  const saved = JSON.parse(g.createSaveText());
+  const reloaded = createGame({ autoStart: false, legacyTools: false }), r = reloaded.game;
+  r.loadSaveText(JSON.stringify(saved));
+  r.enterLevel('stage18');
+  const back = r.level.serpents[0];
+  assert.equal(back.trail.length, s.trail.length);
+  assert.equal(back.trail[0].x, s.trail[0].x);
+  assert.equal(back.trail[0].y, s.trail[0].y);
+  assert.equal(back.retarget, s.retarget);
 });

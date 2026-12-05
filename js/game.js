@@ -314,7 +314,10 @@
     fireBombDamage: 10, fireTickDamage: 5, fireZoneDuration: 5, charredGolemThrowRange: 8 * TS,
     // Magma Serpent: a fifteen-tile, two-tile-wide roamer that phases through walls.
     // Its roaming speed is an assumption (the spec gives none).
-    serpentLength: 15 * TS, serpentHalfWidth: TS, serpentSpeed: 1.5 * TS, serpentTouchDamage: 100,
+    // The body is 15 tiles long, split into pieces, and bends as the head turns.
+    serpentLength: 15 * TS, serpentHalfWidth: TS, serpentSpeed: 2 * TS, serpentTouchDamage: 100,
+    serpentTurnRate: 2.4, serpentRetargetMin: 1.2, serpentRetargetMax: 2.5,
+    serpentPieces: 5, serpentTrailSpacing: TS / 2,
     // A Magma Golem a serpent runs into is reactivated into a frenzy: twice as fast,
     // unable to deactivate. When it ends the golem is disabled for twice the usual time.
     golemFrenzyTime: 15, golemFrenzySpeed: 2, golemFrenzyDisabledMultiplier: 2,
@@ -1651,40 +1654,57 @@
     return captureOriginalTiles(lv);
   }
 
-  // The Hearth of Magma: reddish ground, more magma pools that never block a path,
-  // and two Magma Serpents roaming through the rock.
+  // The Hearth of Magma: a labyrinth of three-wide tunnels cut through rock,
+  // reddish ground, more magma pools that never block a path, and two segmented
+  // Magma Serpents roaming through the maze.
   function buildStage18() {
     const lv = makeLevel('stage18', 'Volcanic Central', 82, 58, false);
-    carveRect(lv, 4, 4, 12, 9);
-    carveRect(lv, 9, 13, 4, 7);
-    carveRect(lv, 4, 20, 16, 14);
-    carveRect(lv, 20, 22, 8, 4);
-    carveRect(lv, 28, 12, 26, 22);
-    carveRect(lv, 54, 18, 4, 4);
-    carveRect(lv, 58, 14, 18, 20);
-    carveRect(lv, 36, 34, 4, 6);
-    carveRect(lv, 30, 40, 20, 12);
-    carveRect(lv, 50, 4, 20, 8);
-    carveRect(lv, 54, 12, 4, 6);
-    lv.stairsUp = { tx: 6, ty: 6 }; lv.upTarget = 'stage17';
-    lv.tiles[idx(lv, 6, 6)] = STAIRS_UP;
-    lv.spawn = { x: 6.5 * TS, y: 7.6 * TS };
-    lv.stairsDown = { tx: 74, ty: 28 }; lv.downTarget = null;
-    lv.tiles[idx(lv, 74, 28)] = STAIRS_DOWN;
+    const cols = 16, rows = 11, pitch = 5, cellSize = 3;
+    const cellX = (i) => 2 + pitch * i, cellY = (j) => 2 + pitch * j;
+    // Recursive backtracker: every cell is reachable, and there are no loops to shortcut the maze.
+    const seen = new Set([0]), stack = [[0, 0]];
+    carveRect(lv, cellX(0), cellY(0), cellSize, cellSize);
+    while (stack.length) {
+      const [i, j] = stack[stack.length - 1];
+      const options = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .map(([di, dj]) => [i + di, j + dj, di, dj])
+        .filter(([ni, nj]) => ni >= 0 && nj >= 0 && ni < cols && nj < rows && !seen.has(nj * cols + ni));
+      if (!options.length) { stack.pop(); continue; }
+      const [ni, nj, di, dj] = options[randInt(0, options.length - 1)];
+      seen.add(nj * cols + ni);
+      carveRect(lv, cellX(ni), cellY(nj), cellSize, cellSize);
+      // Knock out the two-tile wall between the two cells.
+      if (di === 1) carveRect(lv, cellX(i) + 3, cellY(j), 2, cellSize);
+      else if (di === -1) carveRect(lv, cellX(ni) + 3, cellY(nj), 2, cellSize);
+      else if (dj === 1) carveRect(lv, cellX(i), cellY(j) + 3, cellSize, 2);
+      else carveRect(lv, cellX(ni), cellY(nj) + 3, cellSize, 2);
+      stack.push([ni, nj]);
+    }
+    lv.stairsUp = { tx: 3, ty: 3 }; lv.upTarget = 'stage17';
+    lv.tiles[idx(lv, 3, 3)] = STAIRS_UP;
+    lv.spawn = { x: 3.5 * TS, y: 4.6 * TS };
+    lv.stairsDown = { tx: 73, ty: 28 }; lv.downTarget = null;
+    lv.tiles[idx(lv, 73, 28)] = STAIRS_DOWN;
     seedOre(lv, 6, 6);
-    for (const [px, py] of [[7, 23], [11, 27], [15, 22], [31, 15], [36, 21], [41, 30], [46, 15],
-      [48, 27], [62, 20], [68, 31], [23, 23], [33, 38], [40, 44], [52, 42], [64, 37], [8, 33],
-      [56, 6], [62, 9], [66, 6], [52, 9], [38, 25], [26, 16]]) {
+    // Magma pools: two by two, placed in a corridor cell's centre so a lane always stays open.
+    let pools = 0;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      if (pools >= 60 || rand(0, 1) < 0.55) continue;
+      const px = cellX(i) + 1, py = cellY(j) + 1;
+      if (px < 6 || py < 6 || (px === 73 && py === 28)) continue;
+      let open = true;
       for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-        const at = idx(lv, px + dx, py + dy);
-        if (lv.tiles[at] === FLOOR) lv.tiles[at] = MAGMA;
+        if (lv.tiles[idx(lv, px + dx, py + dy)] !== FLOOR) open = false;
       }
+      if (!open) continue;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) lv.tiles[idx(lv, px + dx, py + dy)] = MAGMA;
+      pools++;
     }
-    for (const [tx, ty, phase] of [[13, 10, 0.3], [30, 25, 1.1], [56, 22, 2.2], [44, 36, 0.6],
-      [60, 40, 1.9], [24, 46, 2.7], [6, 30, 1.4], [58, 8, 0.9]]) {
-      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase });
+    for (let k = 0; k < 40; k++) {
+      const tx = randInt(3, lv.w - 4), ty = randInt(3, lv.h - 4);
+      if (lv.tiles[idx(lv, tx, ty)] === FLOOR) lv.decor.push({ kind: 'magmaCrack', x: (tx + 0.5) * TS, y: (ty + 0.5) * TS, phase: rand(0, 3) });
     }
-    lv.serpents = [makeSerpent(40.5 * TS, 45.5 * TS), makeSerpent(64.5 * TS, 9.5 * TS)];
+    lv.serpents = [makeSerpent((cellX(7) + 1.5) * TS, (cellY(5) + 1.5) * TS, 0), makeSerpent((cellX(12) + 1.5) * TS, (cellY(8) + 1.5) * TS, Math.PI)];
     for (const serpent of lv.serpents) pickSerpentTarget(serpent);
     return captureOriginalTiles(lv);
   }
@@ -4198,34 +4218,37 @@
     return null;
   }
 
-  // Magma Serpents roam the level, phasing through walls. They never chase the
-  // player and have no rest state. Touching one deals 100 damage. A serpent that
-  // runs into a Magma Golem (active or deactivated) reactivates it into a frenzy.
-  function makeSerpent(x, y) {
-    return { x, y, angle: 0, targetX: x, targetY: y };
+  // Magma Serpents roam the level, phasing through walls. Their heads turn
+  // smoothly and pick a new wander point every 1.2 to 2.5 seconds, so they never
+  // run straight for long. The body is a trail of past head positions, which
+  // makes it bend and follow the head. Touching any part deals 100 damage, and a
+  // Magma Golem that the body touches (active or deactivated) reactivates.
+  function makeSerpent(x, y, angle = 0) {
+    const spacing = BALANCE.serpentTrailSpacing;
+    const trail = [];
+    const count = Math.round(BALANCE.serpentLength / spacing);
+    for (let i = 1; i <= count; i++) trail.push({ x: x - Math.cos(angle) * spacing * i, y: y - Math.sin(angle) * spacing * i });
+    return { x, y, angle, targetX: x, targetY: y, retarget: 0, trail };
   }
 
   function pickSerpentTarget(s) {
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const tx = randInt(2, level.w - 3), ty = randInt(2, level.h - 3);
-      const x = (tx + 0.5) * TS, y = (ty + 0.5) * TS;
-      if (Math.hypot(x - s.x, y - s.y) < 8 * TS) continue;
+    s.retarget = rand(BALANCE.serpentRetargetMin, BALANCE.serpentRetargetMax);
+    const margin = 3 * TS;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const r = rand(6, 14) * TS, a = rand(0, TAU);
+      const x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
+      if (x < margin || y < margin || x > level.w * TS - margin || y > level.h * TS - margin) continue;
       s.targetX = x; s.targetY = y;
       return;
     }
     s.targetX = level.w * TS / 2; s.targetY = level.h * TS / 2;
   }
 
-  function serpentSegment(s) {
-    const length = BALANCE.serpentLength;
-    return { ax: s.x - Math.cos(s.angle) * length, ay: s.y - Math.sin(s.angle) * length, bx: s.x, by: s.y };
-  }
-
-  function distanceToSegment(px, py, seg) {
-    const dx = seg.bx - seg.ax, dy = seg.by - seg.ay;
-    const len2 = dx * dx + dy * dy;
-    const t = len2 > 0 ? clamp(((px - seg.ax) * dx + (py - seg.ay) * dy) / len2, 0, 1) : 0;
-    return Math.hypot(px - (seg.ax + dx * t), py - (seg.ay + dy * t));
+  // Closest distance from a point to any part of the serpent's body.
+  function serpentDistance(s, px, py) {
+    let best = Math.hypot(px - s.x, py - s.y);
+    for (const p of s.trail) best = Math.min(best, Math.hypot(px - p.x, py - p.y));
+    return best;
   }
 
   function reactivateGolemBySerpent(golem) {
@@ -4239,21 +4262,31 @@
 
   function updateSerpents(dt) {
     if (!level.serpents || !level.serpents.length) return;
+    const margin = 2 * TS;
     for (const s of level.serpents) {
-      let dx = s.targetX - s.x, dy = s.targetY - s.y;
-      if (Math.hypot(dx, dy) < TS) { pickSerpentTarget(s); dx = s.targetX - s.x; dy = s.targetY - s.y; }
-      const distance = Math.hypot(dx, dy) || 1;
-      const step = Math.min(BALANCE.serpentSpeed * dt, distance);
-      s.angle = Math.atan2(dy, dx);
-      s.x += (dx / distance) * step;
-      s.y += (dy / distance) * step;
-      const seg = serpentSegment(s);
+      s.retarget -= dt;
+      if (s.retarget <= 0 || Math.hypot(s.targetX - s.x, s.targetY - s.y) < TS) pickSerpentTarget(s);
+      // Turn toward the target at a limited rate, so the path curves instead of snapping.
+      const desired = Math.atan2(s.targetY - s.y, s.targetX - s.x);
+      let diff = desired - s.angle;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      const maxTurn = BALANCE.serpentTurnRate * dt;
+      s.angle += clamp(diff, -maxTurn, maxTurn);
+      const step = BALANCE.serpentSpeed * dt;
+      s.x = clamp(s.x + Math.cos(s.angle) * step, margin, level.w * TS - margin);
+      s.y = clamp(s.y + Math.sin(s.angle) * step, margin, level.h * TS - margin);
+      // Record the head's path so the body follows it.
+      const last = s.trail[0];
+      if (!last || Math.hypot(s.x - last.x, s.y - last.y) >= BALANCE.serpentTrailSpacing) {
+        s.trail.unshift({ x: s.x, y: s.y });
+        if (s.trail.length > Math.round(BALANCE.serpentLength / BALANCE.serpentTrailSpacing)) s.trail.length = Math.round(BALANCE.serpentLength / BALANCE.serpentTrailSpacing);
+      }
       for (const golem of golems) {
         if (!golem.magma || golem.dead) continue;
-        if (distanceToSegment(golem.x, golem.y, seg) > BALANCE.golemRadius + BALANCE.serpentHalfWidth) continue;
+        if (serpentDistance(s, golem.x, golem.y) > BALANCE.golemRadius + BALANCE.serpentHalfWidth) continue;
         reactivateGolemBySerpent(golem);
       }
-      if (state.mode === 'playing' && distanceToSegment(player.x, player.y, seg) < BALANCE.playerRadius + BALANCE.serpentHalfWidth) {
+      if (state.mode === 'playing' && serpentDistance(s, player.x, player.y) < BALANCE.playerRadius + BALANCE.serpentHalfWidth) {
         hurtPlayer(BALANCE.serpentTouchDamage, Math.atan2(player.y - s.y, player.x - s.x));
       }
     }
@@ -7393,26 +7426,53 @@
     }
   }
 
+  // Draws a smooth curve through points, using midpoints so bends look round.
+  function strokeSmoothPath(points) {
+    if (points.length < 2) return;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length - 1; i++) {
+      const mx = (points[i].x + points[i + 1].x) / 2, my = (points[i].y + points[i + 1].y) / 2;
+      ctx.quadraticCurveTo(points[i].x, points[i].y, mx, my);
+    }
+    const last = points[points.length - 1];
+    ctx.lineTo(last.x, last.y);
+    ctx.stroke();
+  }
+
   function drawSerpents(ox, oy) {
     if (!level.serpents) return;
     for (const s of level.serpents) {
-      const seg = serpentSegment(s);
-      const x = s.x + ox, y = s.y + oy, tx = seg.ax + ox, ty = seg.ay + oy;
+      // Body points run from the head (index 0) back along the trail.
+      const body = [{ x: s.x + ox, y: s.y + oy }, ...s.trail.map((p) => ({ x: p.x + ox, y: p.y + oy }))];
+      const pieces = BALANCE.serpentPieces, span = (body.length - 1) / pieces;
       ctx.save();
       ctx.lineCap = 'round';
-      ctx.strokeStyle = '#7a2412';
-      ctx.lineWidth = 2 * TS;
-      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
-      ctx.strokeStyle = '#ff6a1a';
-      ctx.lineWidth = TS * 0.6;
-      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(x, y); ctx.stroke();
-      ctx.fillStyle = '#ffb347';
-      for (let i = 1; i < 15; i += 2) {
-        const f = i / 15;
-        ctx.beginPath(); ctx.arc(tx + (x - tx) * f, ty + (y - ty) * f, 3, 0, TAU); ctx.fill();
+      ctx.lineJoin = 'round';
+      // Each piece is drawn on its own, so the body reads as separate segments.
+      for (let k = 0; k < pieces; k++) {
+        const from = Math.floor(k * span), to = Math.min(body.length - 1, Math.floor((k + 1) * span) + 1);
+        const piece = body.slice(from, to + 1);
+        ctx.strokeStyle = '#5c1a0e';
+        ctx.lineWidth = 2 * TS;
+        strokeSmoothPath(piece);
+        ctx.strokeStyle = '#ff6a1a';
+        ctx.lineWidth = TS * 0.9;
+        strokeSmoothPath(piece);
+        ctx.strokeStyle = '#ffb347';
+        ctx.lineWidth = TS * 0.2;
+        strokeSmoothPath(piece);
       }
+      // Joints between pieces.
+      ctx.fillStyle = '#3a0f08';
+      for (let k = 1; k < pieces; k++) {
+        const j = body[Math.round(k * span)];
+        ctx.beginPath(); ctx.arc(j.x, j.y, TS * 0.45, 0, TAU); ctx.fill();
+      }
+      // Head with two eyes, facing the direction of travel.
+      const x = body[0].x, y = body[0].y;
       ctx.fillStyle = '#8a2a14';
-      ctx.beginPath(); ctx.arc(x, y, TS, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, TS * 1.05, 0, TAU); ctx.fill();
       ctx.fillStyle = '#ffe08a';
       for (const side of [-0.45, 0.45]) {
         const ex = x + Math.cos(s.angle) * TS * 0.5 - Math.sin(s.angle) * TS * side;
@@ -9583,7 +9643,8 @@
         targetX: d.targetX, targetY: d.targetY, age: d.age, skeleton: !!d.skeleton, ...(d.fire ? { fire: true } : {}), ...(d.golemShot ? { golemShot: true } : {}) })),
       explosions: lv.explosions.map((e) => ({ x: e.x, y: e.y, age: e.age, duration: e.duration, skeleton: !!e.skeleton })),
       ...(lv.serpents && lv.serpents.length ? { serpents: lv.serpents.map((s) => ({ x: s.x, y: s.y, angle: s.angle,
-        targetX: s.targetX, targetY: s.targetY })) } : {}),
+        targetX: s.targetX, targetY: s.targetY, retarget: s.retarget,
+        trail: s.trail.map((p) => ({ x: p.x, y: p.y })) })) } : {}),
       boneProjectiles: lv.boneProjectiles.map((b) => ({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, age: b.age })),
       shrine: lv.golemShrine ? { activated: lv.shrineActivated, cooldown: lv.shrineCooldown } : null,
       timers: Object.fromEntries(AREA_TIMERS.map((name) => [name, lv[name]])),
@@ -9979,8 +10040,18 @@
     lv.serpents = raw.serpents === undefined ? [] : saveArray(raw.serpents, 8).map((s) => {
       saveObject(s);
       if (lv.id !== 'stage18' || version < 18) saveError();
-      return { x: savePosition(s.x, lv.w * TS), y: savePosition(s.y, lv.h * TS), angle: saveNumber(s.angle, -10, 10),
-        targetX: savePosition(s.targetX, lv.w * TS), targetY: savePosition(s.targetY, lv.h * TS) };
+      const x = savePosition(s.x, lv.w * TS), y = savePosition(s.y, lv.h * TS);
+      const angle = saveNumber(s.angle, -10, 10);
+      const retarget = saveNumber(s.retarget, -10, 60);
+      const targetX = savePosition(s.targetX, lv.w * TS), targetY = savePosition(s.targetY, lv.h * TS);
+      const maxTrail = Math.round(BALANCE.serpentLength / BALANCE.serpentTrailSpacing);
+      // Saves from before the body trail existed rebuild it behind the head.
+      const trail = s.trail === undefined ? makeSerpent(x, y, angle).trail
+        : saveArray(s.trail, maxTrail).map((p) => {
+          saveObject(p);
+          return { x: savePosition(p.x, lv.w * TS), y: savePosition(p.y, lv.h * TS) };
+        });
+      return { x, y, angle, targetX, targetY, retarget, trail };
     });
     lv.prospectors = saveArray(raw.prospectors, 1024).map((p) => restoreEnemy(p, 'prospector', lv, version));
     lv.dynamites = saveArray(raw.dynamites, 1024).map((d) => {
