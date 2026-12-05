@@ -10286,7 +10286,8 @@
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
   const SAVE_VERSION = 20;
-  const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, SAVE_VERSION];
+  // Every version from 1 up to the current one loads. A hand-written list dropped 19 when 20 arrived.
+  const SUPPORTED_SAVE_VERSIONS = Array.from({ length: SAVE_VERSION }, (_, i) => i + 1);
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
   const SAVE_SLOT_COUNT = 3;

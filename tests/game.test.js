@@ -9247,3 +9247,23 @@ test('ignition burns without applying poison', () => {
   assert.equal(slime.poisonTime > 0, false, 'ignition does not poison');
   assert.ok(slime.hp < slime.maxHp || slime.dead, 'but it still burns');
 });
+
+test('every save version from 1 to the current one is recognised', () => {
+  const { game: g } = createGame({ autoStart: false, legacyTools: false });
+  g.start();
+  for (let v = 1; v <= 20; v++) {
+    let message = '';
+    try { g.prepareSaveText(JSON.stringify({ format: 'mining-simulator-save', version: v })); } catch (err) { message = err.message; }
+    assert.notEqual(message, 'This save was made for an unsupported version of the game.', `version ${v} is recognised`);
+  }
+});
+
+test('a Stage 19 save from version 19 still loads', () => {
+  const { game: g } = createGame({ autoStart: false, legacyTools: false });
+  g.start(); g.enterLevel('stage19'); suppressNewEnemySpawns(g.level);
+  const save = JSON.parse(g.createSaveText());
+  save.version = 19;
+  delete save.state.magmaWardenDefeated;
+  assert.doesNotThrow(() => g.loadSaveText(JSON.stringify(save)));
+  assert.equal(g.level.id, 'stage19');
+});
