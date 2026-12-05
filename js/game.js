@@ -5507,7 +5507,7 @@
       stage14: { kicker: 'Stage 14', subtitle: 'The walls here are warmed by an unseen source' },
       stage15: { kicker: 'Stage 15', subtitle: 'The Core is within reach' },
       stage16: { kicker: 'Stage 16', subtitle: "Don't look up. Keep your eyes on deadly arachnids" },
-      stage17: { kicker: 'Stage 17', subtitle: 'The sand here is warm, and the pools beneath it are molten' },
+      stage17: { kicker: 'Stage 17', subtitle: 'The ground has begun to soften.' },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
