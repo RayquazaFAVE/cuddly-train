@@ -8365,3 +8365,97 @@ test('a version-16 save cannot hold Melting Sands or magma, and a version-17 sav
   noMagma.version = 16; delete noMagma.areas.stage17;
   assert.throws(() => createGame({ autoStart: false, legacyTools: false }).game.loadSaveText(JSON.stringify(noMagma)));
 });
+
+// Stage 17, Charred Skeleton Prospector: fire bombs, 3x3 fire zones, and golem reactivation.
+test('Melting Sands spawns Charred Skeleton Prospectors whose bombs leave a burning 3x3 zone', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.level.prospectors.length = 0; g.level.dynamites.length = 0;
+  g.player.x = 9.5 * 32; g.player.y = 22.5 * 32;
+  const p = g.spawnProspectorAwayFromPlayer();
+  assert.ok(p, 'a prospector spawns in Melting Sands');
+  assert.equal(p.charred, true); assert.equal(p.skeleton, true);
+  // Put the player on a known target tile; the fire bomb lands where the player stands.
+  g.level.dynamites.length = 0;
+  g.player.x = 40.5 * 32; g.player.y = 40.5 * 32;
+  p.x = 36.5 * 32; p.y = 40.5 * 32;
+  const bomb = g.throwDynamite(p);
+  assert.equal(bomb.fire, true); assert.equal(bomb.golemShot, false);
+  g.slimes.length = 0;
+  const before = g.state.hp;
+  bomb.age = 9; // past flight and fuse
+  g.updateDynamites(0.01);
+  assert.equal(g.state.hp, before - g.BALANCE.fireBombDamage, 'the blast deals 10 to a player on the target');
+  assert.equal(g.level.fireZones.length, 1);
+  assert.deepEqual([g.level.fireZones[0].tx, g.level.fireZones[0].ty], [40, 40]);
+});
+
+test('a fire zone burns 5 HP a second to anyone in its 3x3 and goes out after 5 seconds', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.level.fireZones = [{ tx: 20, ty: 20, age: 0, duration: g.BALANCE.fireZoneDuration }];
+  g.player.x = 21.5 * 32; g.player.y = 21.5 * 32; // inside the 3x3, diagonal corner
+  g.state.hp = 100;
+  g.updateFireZones(1);
+  assert.equal(g.state.hp, 100 - g.BALANCE.fireTickDamage);
+  g.player.x = 23.5 * 32; g.player.y = 21.5 * 32; // outside the 3x3
+  g.updateFireZones(1);
+  assert.equal(g.state.hp, 100 - g.BALANCE.fireTickDamage, 'outside the zone there is no burn');
+  g.player.x = 21.5 * 32; g.player.y = 21.5 * 32;
+  g.updateFireZones(5);
+  assert.equal(g.level.fireZones.length, 0, 'the zone expires after five seconds');
+});
+
+test('a Charred Prospector bomb reactivates a disabled Magma Golem without exploding', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.level.prospectors.length = 0; g.level.dynamites.length = 0; g.level.explosions.length = 0;
+  g.level.fireZones = [];
+  g.golems.length = 0;
+  const golem = g.makeGolem(30.5 * 32, 30.5 * 32, false, 0, false, false, true);
+  golem.disabled = 10; g.golems.push(golem);
+  const p = g.makeProspector(27.5 * 32, 30.5 * 32, true, true);
+  g.player.x = 4.5 * 32; g.player.y = 4.5 * 32; // far away: the golem is the only target
+  const bomb = g.throwDynamite(p);
+  assert.equal(bomb.golemShot, true);
+  const hp = g.state.hp;
+  bomb.age = 9;
+  g.updateDynamites(0.01);
+  assert.equal(golem.disabled, 0, 'the bomb reactivates the golem');
+  assert.equal(golem.moved, 0);
+  assert.equal(g.level.explosions.length, 0, 'the bomb does not explode');
+  assert.equal(g.level.fireZones.length, 0, 'and leaves no fire zone');
+  assert.equal(g.state.hp, hp);
+});
+
+test('a Charred Prospector bombs only a disabled Magma Golem within eight tiles', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.golems.length = 0;
+  const far = g.makeGolem(60.5 * 32, 30.5 * 32, false, 0, false, false, true);
+  far.disabled = 10; g.golems.push(far);
+  const p = g.makeProspector(20.5 * 32, 30.5 * 32, true, true);
+  assert.equal(g.bombableGolem(p), null, 'a golem twenty tiles away is out of range');
+  far.x = 27.5 * 32; far.y = 30.5 * 32;
+  assert.equal(g.bombableGolem(p), far);
+  far.disabled = 0;
+  assert.equal(g.bombableGolem(p), null, 'an active golem is not a bomb target');
+});
+
+test('a Charred Skeleton Prospector and its fire bomb round-trip through a current save', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage17'); suppressNewEnemySpawns(g.level);
+  g.level.prospectors.length = 0; g.level.dynamites.length = 0;
+  const p = g.makeProspector(12.5 * 32, 25.5 * 32, true, true);
+  g.level.prospectors.push(p);
+  g.player.x = 40.5 * 32; g.player.y = 40.5 * 32;
+  g.throwDynamite(p);
+  const saved = JSON.parse(g.createSaveText());
+  const reloaded = createGame({ autoStart: false, legacyTools: false });
+  reloaded.game.loadSaveText(JSON.stringify(saved));
+  const back = reloaded.game.level.prospectors.find((x) => x.charred);
+  assert.ok(back, 'the charred prospector survives');
+  assert.equal(back.skeleton, true);
+  assert.equal(reloaded.game.level.dynamites.length, 1);
+  assert.equal(reloaded.game.level.dynamites[0].fire, true);
+});

@@ -308,6 +308,9 @@
     magmaGolemHp: 540, magmaGolemMoveLimit: 30 * TS,
     // Magma pools: three obsidian-pickaxe hits to collect; wading costs 25 HP per second.
     magmaPoolHits: 3, magmaWadeDamage: 25,
+    // Charred Skeleton Prospector: a fire bomb hits for 10 on landing, leaves a 3x3 fire
+    // zone for 5 seconds that burns 5 HP per second, and is thrown at disabled Magma Golems within 8 tiles.
+    fireBombDamage: 10, fireTickDamage: 5, fireZoneDuration: 5, charredGolemThrowRange: 8 * TS,
     // Cinder Scorpion: thirteen Titanium Sword hits (35 each). Pincers hit
     // hard but slowly; the tail is lighter, quicker, and reaches three tiles.
     scorpionHp: 455, scorpionSpeed: 100, scorpionRadius: 12, scorpionDetect: 5 * TS,
@@ -3139,15 +3142,35 @@
     return { tx: Math.floor(player.x / TS), ty: Math.floor(player.y / TS) };
   }
 
+  // Continuous burning, such as wading in magma or standing in fire, per second.
+  function burnPlayer(amount) {
+    if (state.mode !== 'playing' || amount <= 0) return;
+    state.hp = Math.max(0, state.hp - amount);
+    state.healDelay = BALANCE.healingDelay; state.healProgress = 0;
+    syncVitals();
+    if (state.hp <= 0) die();
+  }
+
   // Standing in a magma pool burns the player continuously, per second.
   function updateMagmaWade(dt) {
     if (state.mode !== 'playing') return;
     const p = playerTile();
     if (!inBounds(level, p.tx, p.ty) || getTile(p.tx, p.ty) !== MAGMA) return;
-    state.hp = Math.max(0, state.hp - BALANCE.magmaWadeDamage * dt);
-    state.healDelay = BALANCE.healingDelay; state.healProgress = 0;
-    syncVitals();
-    if (state.hp <= 0) die();
+    burnPlayer(BALANCE.magmaWadeDamage * dt);
+  }
+
+  // Fire zones from Charred Skeleton Prospector bombs burn for their duration.
+  function updateFireZones(dt) {
+    if (!level.fireZones || !level.fireZones.length) return;
+    for (let i = level.fireZones.length - 1; i >= 0; i--) {
+      const zone = level.fireZones[i];
+      zone.age += dt;
+      if (zone.age >= zone.duration) level.fireZones.splice(i, 1);
+    }
+    const px = Math.floor(player.x / TS), py = Math.floor(player.y / TS);
+    if (level.fireZones.some((z) => Math.abs(px - z.tx) <= 1 && Math.abs(py - z.ty) <= 1)) {
+      burnPlayer(BALANCE.fireTickDamage * dt);
+    }
   }
 
   function hitTile() {
@@ -4915,10 +4938,10 @@
 
   const FOUR_WAYS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-  function makeProspector(x, y, skeleton = false) {
+  function makeProspector(x, y, skeleton = false, charred = false) {
     const hp = skeleton ? BALANCE.skeletonProspectorHp : BALANCE.prospectorHp;
     return {
-      ...freshEnemyPoison(), kind: 'prospector', skeleton: !!skeleton, x, y, r: BALANCE.prospectorRadius,
+      ...freshEnemyPoison(), kind: 'prospector', skeleton: !!skeleton, charred: !!charred, x, y, r: BALANCE.prospectorRadius,
       hp, maxHp: hp,
       dmg: BALANCE.slimeDamage, speed: skeleton ? BALANCE.skeletonProspectorSpeed : BALANCE.slimeSpeed,
       haul: { gold: 0, silver: 0 },
@@ -4932,7 +4955,7 @@
   }
 
   function spawnProspectorAwayFromPlayer() {
-    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13', 'stage14'].includes(level.id)) return null;
+    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13', 'stage14', 'stage17'].includes(level.id)) return null;
     const p = playerTile();
     for (let attempt = 0; attempt < 90; attempt++) {
       const tx = randInt(1, level.w - 2);
@@ -4942,7 +4965,8 @@
       const x = (tx + 0.5) * TS;
       const y = (ty + 0.5) * TS;
       if (collidesAt(x, y, BALANCE.prospectorRadius)) continue;
-      const prospector = makeProspector(x, y, level.id === 'stage13' || level.id === 'stage14');
+      const charred = level.id === 'stage17';
+      const prospector = makeProspector(x, y, charred || level.id === 'stage13' || level.id === 'stage14', charred);
       level.prospectors.push(prospector);
       burst(x, y, 8, ['#9b876a', '#d4b980', '#f8dc85'], 75, 0.4, 0.08);
       return prospector;
@@ -5114,14 +5138,26 @@
     return direction || { x: dx / distance, y: dy / distance };
   }
 
+  // The nearest disabled Magma Golem that a Charred Prospector can reach with a bomb.
+  function bombableGolem(prospector) {
+    let best = null, bestDistance = BALANCE.charredGolemThrowRange;
+    for (const golem of golems) {
+      if (!golem.magma || golem.dead || !(golem.disabled > 0)) continue;
+      const distance = Math.hypot(golem.x - prospector.x, golem.y - prospector.y);
+      if (distance <= bestDistance) { best = golem; bestDistance = distance; }
+    }
+    return best;
+  }
+
   function throwDynamite(prospector) {
     const tx = Math.floor(player.x / TS);
     const ty = Math.floor(player.y / TS);
+    const golem = prospector.charred ? bombableGolem(prospector) : null;
     const dynamite = {
       fromX: prospector.x, fromY: prospector.y,
       x: prospector.x, y: prospector.y,
-      targetX: (tx + 0.5) * TS, targetY: (ty + 0.5) * TS,
-      skeleton: !!prospector.skeleton, age: 0,
+      targetX: golem ? golem.x : (tx + 0.5) * TS, targetY: golem ? golem.y : (ty + 0.5) * TS,
+      skeleton: !!prospector.skeleton, fire: !!prospector.charred, golemShot: !!golem, age: 0,
     };
     level.dynamites.push(dynamite);
     prospector.throwCd = BALANCE.dynamiteThrowCooldown;
@@ -5131,7 +5167,7 @@
   }
 
   function updateProspectors(dt) {
-    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13', 'stage14'].includes(level.id)) return;
+    if (!['stage3', 'stage4', 'stage7', 'stage12', 'stage13', 'stage14', 'stage17'].includes(level.id)) return;
     const alive = level.prospectors.filter((prospector) => !prospector.dead).length;
     if (alive < BALANCE.maxProspectors) {
       level.prospectorTimer -= dt;
@@ -5156,6 +5192,8 @@
       const dy = player.y - prospector.y;
       const distance = Math.hypot(dx, dy);
       prospector.chasing = (carriesTreasure || prospector.provoked) && distance <= BALANCE.prospectorDetect;
+      // A Charred Prospector bombs a disabled Magma Golem in range, even when it is not chasing.
+      if (prospector.charred && prospector.throwCd <= 1e-9 && bombableGolem(prospector)) throwDynamite(prospector);
       let direction = null;
       let speed = prospector.speed * 0.5; // the same amble as a wandering slime
 
@@ -5289,6 +5327,30 @@
       level.dynamites.splice(i, 1);
       const x = dynamite.targetX;
       const y = dynamite.targetY;
+      if (dynamite.golemShot) {
+        // A bomb aimed at a disabled Magma Golem reactivates it without exploding.
+        const golem = golems.find((g) => g.magma && !g.dead && g.disabled > 0 && Math.hypot(g.x - x, g.y - y) < TS);
+        if (golem) {
+          golem.disabled = 0; golem.moved = 0;
+          burst(golem.x, golem.y, 6, ['#ffb347', '#ff6a3d'], 90, 0.3, 0.08);
+          continue;
+        }
+      }
+      if (dynamite.fire) {
+        // Fire bombs leave a 3x3 fire zone and hit anyone caught in it once.
+        const fx = Math.floor(x / TS), fy = Math.floor(y / TS);
+        if (!level.fireZones) level.fireZones = [];
+        level.fireZones.push({ tx: fx, ty: fy, age: 0, duration: BALANCE.fireZoneDuration });
+        level.explosions.push({ x, y, age: 0, duration: 0.5, skeleton: true });
+        burst(x, y, 24, ['#ff9b3d', '#ff5a1f', '#ffd27a'], 180, 0.5, 0.16);
+        shake(0.8);
+        const px = Math.floor(player.x / TS), py = Math.floor(player.y / TS);
+        if (Math.abs(px - fx) <= 1 && Math.abs(py - fy) <= 1) {
+          hurtPlayer(BALANCE.fireBombDamage, Math.atan2(player.y - y, player.x - x), true);
+          if (state.mode !== 'playing') return;
+        }
+        continue;
+      }
       level.explosions.push({ x, y, age: 0, duration: 0.5, skeleton: !!dynamite.skeleton });
       burst(x, y, 32, ['#ffdd7d', '#ff873b', '#e74d32', '#75665a'], 210, 0.55, 0.18);
       if (Math.hypot(player.x - x, player.y - y) < 9 * TS) Sound.explosion();
@@ -5826,6 +5888,7 @@
     // full four-second wait, rather than immediately subtracting this frame.
     updateNaturalHealing(dt);
     updateMagmaWade(dt);
+    updateFireZones(dt);
     if (state.voidPowerTime > 0 || state.voidPowerCooldown > 0) {
       state.voidPowerTime = Math.max(0, state.voidPowerTime - dt);
       state.voidPowerCooldown = Math.max(0, state.voidPowerCooldown - dt);
@@ -7527,7 +7590,7 @@
       ctx.fillStyle = '#e7c16c'; ctx.fillRect(-1, 3, 3, 3);
 
       // A skeletal miner keeps the hat and pickaxe but has a skull for a face.
-      ctx.fillStyle = prospector.skeleton ? '#e4dfc7' : '#dfb18c';
+      ctx.fillStyle = prospector.charred ? '#5b4b44' : prospector.skeleton ? '#e4dfc7' : '#dfb18c';
       ctx.beginPath(); ctx.arc(0, -10, 7.4, 0, TAU); ctx.fill();
       if (!prospector.skeleton) {
         ctx.fillStyle = '#684a35';
@@ -7576,7 +7639,7 @@
         ctx.font = '800 9px ui-rounded, system-ui, sans-serif';
         ctx.shadowColor = '#000'; ctx.shadowBlur = 5;
         ctx.fillStyle = prospector.chasing ? '#ff9d85' : '#ead4a8';
-        const name = prospector.skeleton ? 'Skeleton Prospector' : 'Prospector';
+        const name = prospector.charred ? 'Charred Skeleton Prospector' : prospector.skeleton ? 'Skeleton Prospector' : 'Prospector';
         ctx.fillText(prospector.chasing ? `${name} !` : name, x, y - (prospector.hp < prospector.maxHp ? 36 : 28));
         ctx.restore();
       }
@@ -7895,6 +7958,15 @@
       ctx.restore();
     }
 
+    for (const zone of level.fireZones || []) {
+      const flicker = 0.7 + 0.3 * Math.sin((zone.age || 0) * 14);
+      const fade = clamp((zone.duration - zone.age) / 0.6, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = 0.55 * fade * flicker;
+      ctx.fillStyle = '#ff6a1a';
+      ctx.fillRect((zone.tx - 1) * TS + ox, (zone.ty - 1) * TS + oy, 3 * TS, 3 * TS);
+      ctx.restore();
+    }
     for (const explosion of level.explosions) {
       const t = clamp(explosion.age / explosion.duration, 0, 1);
       const x = explosion.x + ox;
@@ -9280,6 +9352,7 @@
     if (kind === 'mole') { saved.lastTile = enemy.lastTile; saved.inWall = enemy.inWall; }
     if (kind === 'prospector') {
       saved.skeleton = enemy.skeleton; saved.provoked = enemy.provoked;
+      if (enemy.charred) saved.charred = true;
       saved.haul = { gold: enemy.haul.gold, silver: enemy.haul.silver };
       const target = enemy.oreTarget;
       saved.oreTarget = target ? {
@@ -9306,7 +9379,7 @@
       })),
       prospectors: lv.prospectors.filter((p) => !p.dead).map((p) => snapshotEnemy(p, 'prospector')),
       dynamites: lv.dynamites.map((d) => ({ fromX: d.fromX, fromY: d.fromY, x: d.x, y: d.y,
-        targetX: d.targetX, targetY: d.targetY, age: d.age, skeleton: !!d.skeleton })),
+        targetX: d.targetX, targetY: d.targetY, age: d.age, skeleton: !!d.skeleton, ...(d.fire ? { fire: true } : {}), ...(d.golemShot ? { golemShot: true } : {}) })),
       explosions: lv.explosions.map((e) => ({ x: e.x, y: e.y, age: e.age, duration: e.duration, skeleton: !!e.skeleton })),
       boneProjectiles: lv.boneProjectiles.map((b) => ({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, age: b.age })),
       shrine: lv.golemShrine ? { activated: lv.shrineActivated, cooldown: lv.shrineCooldown } : null,
@@ -9468,8 +9541,10 @@
       enemy = makeGolem(x, y, mercury, armour, shrine, ancient, magma);
     } else {
       const skeleton = version >= 8 ? saveBoolean(raw.skeleton) : false;
-      if ((skeleton && !['stage13', 'stage14'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
-      enemy = makeProspector(x, y, skeleton);
+      const charred = version >= 17 && raw.charred !== undefined ? saveBoolean(raw.charred) : false;
+      if ((skeleton && !['stage13', 'stage14', 'stage17'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
+      if ((charred && (!skeleton || lv.id !== 'stage17')) || (lv.id === 'stage17' && !charred)) saveError();
+      enemy = makeProspector(x, y, skeleton, charred);
     }
     for (const field of ENEMY_FIELDS[kind]) enemy[field] = saveNumber(raw[field]);
     if (version >= 8) restoreEnemyPoison(raw, enemy);
@@ -9697,11 +9772,14 @@
     lv.dynamites = saveArray(raw.dynamites, 1024).map((d) => {
       saveObject(d);
       const skeleton = version >= 8 ? saveBoolean(d.skeleton) : false;
-      if ((skeleton && !['stage13', 'stage14'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
+      const fire = version >= 17 && d.fire !== undefined ? saveBoolean(d.fire) : false;
+      const golemShot = version >= 17 && d.golemShot !== undefined ? saveBoolean(d.golemShot) : false;
+      if ((skeleton && !['stage13', 'stage14', 'stage17'].includes(lv.id)) || (lv.id === 'stage14' && !skeleton)) saveError();
+      if ((fire || golemShot) && (lv.id !== 'stage17' || !skeleton)) saveError();
       return { fromX: savePosition(d.fromX, lv.w * TS), fromY: savePosition(d.fromY, lv.h * TS),
         x: savePosition(d.x, lv.w * TS), y: savePosition(d.y, lv.h * TS),
         targetX: savePosition(d.targetX, lv.w * TS), targetY: savePosition(d.targetY, lv.h * TS),
-        age: saveNumber(d.age, 0), skeleton };
+        age: saveNumber(d.age, 0), skeleton, fire, golemShot };
     });
     lv.explosions = saveArray(raw.explosions, 1024).map((e) => {
       saveObject(e);
@@ -10775,6 +10853,11 @@
     spawnGraveDiggerAwayFromPlayer,
     spawnInfectedSkeletonAwayFromPlayer,
     spawnProspectorAwayFromPlayer,
+    throwDynamite,
+    updateDynamites,
+    updateFireZones,
+    updateProspectors,
+    bombableGolem,
     buildStage1,
     buildStage2,
     buildStage3,
