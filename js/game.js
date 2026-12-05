@@ -163,6 +163,7 @@
     magma: { name: 'Magma', color: '#ff7a2e' },
     vulcanite: { name: 'Vulcanite', color: '#8a4636' },
     masterKey: { name: 'Master Key', color: '#ffd27a' },
+    bossKey: { name: 'Boss Key', color: '#ff9a4d' },
     liquidSilver: { name: 'Liquid Silver', color: '#e1e8ee', isIngot: true },
     liquidTitanium: { name: 'Liquid Titanium', color: '#b8dde2', isIngot: true },
   };
@@ -184,6 +185,7 @@
   };
   // Items that exist only from save version 19 on.
   const V19_ITEMS = ['vulcanite', 'masterKey', 'vulcanitePickaxe', 'vulcaniteSword'];
+  const V20_ITEMS = ['bossKey'];
   const RESOURCE_ITEMS = Object.keys(ITEMS);
   function toolKey(material, kind) {
     const spec = Object.hasOwn(TOOL_MATERIALS, material) && TOOL_MATERIALS[material];
@@ -431,6 +433,7 @@
     wardenHud: document.getElementById('warden-hud'),
     wardenHpFill: document.getElementById('warden-hp-fill'),
     wardenPhase: document.getElementById('warden-phase'),
+    wardenName: document.getElementById('warden-name'),
     voidPower: document.getElementById('void-power'),
     voidStatus: document.getElementById('void-status'),
     stageName: document.getElementById('stage-name'),
@@ -674,6 +677,7 @@
     mercuryDiscovered: false, // revealed only after receiving the item
     elevatorUnlocked: false, // reactivated at Stage 7 or Home after reaching Stage 7
     wardenDefeated: false, // the Core is permanent for the current run
+    magmaWardenDefeated: false, // the Warden of Magma falls once; its Boss Key is spawned then
     voidPowerTime: 0,
     voidPowerCooldown: 0,
     hp: BALANCE.playerMaxHp,
@@ -730,6 +734,8 @@
   const graveDiggers = [];
   const infectedSkeletons = [];
   let warden = null; // active only while the Stage 10 encounter is in progress
+  let magmaWarden = null; // the Stage 20 boss; never saved, so an unfinished fight restarts
+  let magmaFx = { shots: [], pools: [], blobs: [] };
   const particles = [];
   const floaters = [];
   const melterBursts = [];
@@ -2604,6 +2610,8 @@
   function useTool(kind) {
     const tool = equipment[kind];
     if (!tool) return;
+    // Swords do not wear down while the Warden of Magma is being fought.
+    if (kind === 'sword' && magmaWardenActive()) return;
     tool.durability -= 1;
     if (tool.durability <= 0) {
       equipment[kind] = null;
@@ -3415,7 +3423,7 @@
 
   function swordTargets() {
     return [...slimes, ...moles, ...spiders, ...scorpions, ...golems, ...level.prospectors,
-      ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : [])];
+      ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : []), ...(magmaWarden ? [magmaWarden] : [])];
   }
 
   function swordTargetAt(x, y) {
@@ -3455,6 +3463,7 @@
       else if (s.kind === 'graveDigger') damageGraveDigger(s, damage, ang, true);
       else if (s.kind === 'infectedSkeleton' || s.kind === 'skeleton') damageInfectedSkeleton(s, damage, ang);
       else if (s.kind === 'warden') damageWarden(s, damage);
+      else if (s.kind === 'magmaWarden') damageMagmaWarden(s, damage);
       else damageSlime(s, damage, ang);
       if (equipment.sword && equipment.sword.mercury && !s.dead) inflictEnemyPoison(s);
     }
@@ -3672,7 +3681,7 @@
   // Mercury poison uses a continuous timer and whole one-second damage ticks.
   // Re-hitting refreshes its duration without discarding a partially earned tick.
   function inflictEnemyPoison(enemy) {
-    if (enemy.dead || enemy.kind === 'ghost' || enemy.venom) return false;
+    if (enemy.dead || enemy.kind === 'ghost' || enemy.venom || enemy.kind === 'magmaWarden') return false;
     if (!(enemy.poisonTime > 0)) enemy.poisonProgress = 0;
     enemy.poisonTime = Math.max(enemy.poisonTime, randInt(BALANCE.enemyPoisonMinDuration, BALANCE.enemyPoisonMaxDuration));
     return true;
@@ -3680,7 +3689,7 @@
 
   function updateEnemyPoisons(dt) {
     const enemies = [...slimes, ...moles, ...spiders, ...scorpions, ...golems, ...level.prospectors,
-      ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : [])];
+      ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : []), ...(magmaWarden ? [magmaWarden] : [])];
     for (const enemy of enemies) {
       if (enemy.dead || !(enemy.poisonTime > 0)) continue;
       const elapsed = Math.min(dt, enemy.poisonTime);
@@ -4993,14 +5002,16 @@
   }
 
   function syncWardenUI() {
-    const visible = !!warden && level && level.id === 'stage10' && !warden.dead;
+    const boss = level && level.id === 'stage10' ? warden : level && level.id === 'stage20' ? magmaWarden : null;
+    const visible = !!boss && !boss.dead;
     el.wardenHud.classList.toggle('is-hidden', !visible);
     el.areaBanner.classList.toggle('has-warden', visible);
     if (!visible) return;
     state.areaIntro = 0;
     el.areaBanner.classList.remove('is-arriving');
-    el.wardenHpFill.style.width = `${clamp(warden.hp / warden.maxHp, 0, 1) * 100}%`;
-    el.wardenPhase.textContent = `PHASE ${warden.phase}`;
+    el.wardenHpFill.style.width = `${clamp(boss.hp / boss.maxHp, 0, 1) * 100}%`;
+    el.wardenPhase.textContent = `PHASE ${boss.phase}`;
+    el.wardenName.textContent = boss.kind === 'magmaWarden' ? 'WARDEN OF MAGMA' : 'WARDEN OF DARKNESS';
   }
 
   function syncVoidUI() {
@@ -5022,6 +5033,7 @@
   }
 
   function useWardenPedestal() {
+    if (level && level.id === 'stage20') return useMagmaPedestal();
     if (state.mode !== 'playing' || !level || level.id !== 'stage10' || !level.pedestal) return false;
     if (Math.hypot(player.x - level.pedestal.x, player.y - level.pedestal.y) > 2.5 * TS) {
       showToast('Walk closer to the pedestal.');
@@ -5218,6 +5230,337 @@
       }
       if (boss.timer <= 0) finishWardenAttack(boss);
     }
+  }
+
+  /* ------------------------------------------------ Warden of Magma (Stage 20) */
+
+  // Every attack is drawn at random from its phase's set, with no fixed order.
+  // Times are in seconds and distances in pixels.
+  const MAGMA_HP = Math.round(BALANCE.wardenHp * 1.5);
+  const MAGMA_ATTACKS = { 1: ['breath', 'slash'], 2: ['incinerate', 'slash'], 3: ['downfall', 'evolve'] };
+  const MAGMA_TUNING = {
+    breathWarn: 0.9, breathShots: 3, breathGap: 0.3, breathSpeed: 240, breathDamage: 15,
+    incinerateWarn: 1.8, incinerateSpeed: 110, incinerateDamage: 50, incinerateRadius: 14,
+    slashWarn: 0.8, slashTime: 0.35, slashArc: 1.2, slashDamage: { 1: 25, 2: 35 }, slashReach: { 1: 70, 2: 110 },
+    downfallSpeed: 170, downfallTime: 10, blobInterval: 0.6, blobFall: 0.9, blobRadius: 20, blobDamage: 50,
+    poolRadius: 40, poolDps: 25, poolTime: [2, 3],
+    evolveCharge: 5, evolveSpeed: 430, evolveLength: 400, evolveDamage: 50,
+    arenaReach: 21,
+  };
+
+  function makeMagmaWarden(x, y) {
+    return { ...freshEnemyPoison(), kind: 'magmaWarden', x, y, r: BALANCE.wardenRadius, hp: MAGMA_HP,
+      maxHp: MAGMA_HP, dead: false, flash: 0, phase: 1, action: 'idle', timer: 2, angle: 0,
+      shotsLeft: 0, blobTimer: 0, dashAngle: 0, dashTravel: 0, hit: false, glow: 0 };
+  }
+
+  function magmaPhaseFor(hp) {
+    return hp <= MAGMA_HP / 3 ? 3 : hp <= MAGMA_HP * 2 / 3 ? 2 : 1;
+  }
+
+  function magmaWardenActive() {
+    return !!magmaWarden && !magmaWarden.dead && !!level && level.id === 'stage20';
+  }
+
+  function clearMagmaFx() {
+    magmaFx = { shots: [], pools: [], blobs: [] };
+  }
+
+  function useMagmaPedestal() {
+    if (state.mode !== 'playing' || !level || level.id !== 'stage20' || !level.pedestal) return false;
+    if (Math.hypot(player.x - level.pedestal.x, player.y - level.pedestal.y) > 2.5 * TS) {
+      showToast('Walk closer to the pedestal.');
+      return false;
+    }
+    if (state.magmaWardenDefeated) { showToast('The Warden of Magma has already fallen.'); return true; }
+    if (magmaWarden) return false; // a click through the active boss still swings
+    magmaWarden = makeMagmaWarden(level.pedestal.x, level.pedestal.y);
+    clearMagmaFx();
+    syncWardenUI();
+    showToast('The Warden of Magma stirs!');
+    burst(magmaWarden.x, magmaWarden.y, 20, ['#ffb070', '#ff5a1f', '#fff0c8'], 110, 0.8, 0.1);
+    Sound.rockBreak();
+    return true;
+  }
+
+  function damageMagmaWarden(boss, amount) {
+    if (boss.dead || boss !== magmaWarden) return;
+    boss.hp = Math.max(0, boss.hp - amount);
+    boss.flash = 0.15;
+    floaters.push({ x: boss.x, y: boss.y - boss.r - 20, text: String(amount),
+      color: '#ffd9a8', life: 0.7, maxLife: 0.7, vy: -52 });
+    if (boss.hp <= 0) { defeatMagmaWarden(boss); return; }
+    const phase = magmaPhaseFor(boss.hp);
+    if (phase > boss.phase) enterMagmaPhase(boss, phase);
+    syncWardenUI();
+  }
+
+  function enterMagmaPhase(boss, phase) {
+    boss.phase = phase;
+    boss.action = 'idle'; boss.timer = 1.2; boss.hit = false; boss.shotsLeft = 0; boss.glow = 0;
+    burst(boss.x, boss.y, 18, ['#ffb070', '#ff6a2a'], 120, 0.6, 0.08);
+    showToast(`Warden of Magma · Phase ${phase}`);
+  }
+
+  function defeatMagmaWarden(boss) {
+    boss.dead = true;
+    state.magmaWardenDefeated = true;
+    magmaWarden = null;
+    clearMagmaFx();
+    burst(boss.x, boss.y, 40, ['#ffb070', '#ff5a1f', '#fff0c8'], 200, 1, 0.12);
+    const spot = spawnBossKey();
+    syncWardenUI();
+    showToast(spot ? "The Warden of Magma falls! A Boss Key has appeared on Warden's Approach." : 'The Warden of Magma falls!');
+    Sound.forge();
+  }
+
+  // The Boss Key lies on the floor near the middle of Warden's Approach. It is
+  // placed once, at the moment of victory.
+  function spawnBossKey() {
+    const lv = levels.stage19 || (levels.stage19 = buildStage19());
+    const cx = Math.floor(lv.w / 2), cy = Math.floor(lv.h / 2);
+    let spot = null;
+    for (let r = 0; r < 30 && !spot; r++) {
+      for (let dy = -r; dy <= r && !spot; dy++) for (let dx = -r; dx <= r && !spot; dx++) {
+        const tx = cx + dx, ty = cy + dy;
+        if (tx < 2 || ty < 2 || tx > lv.w - 3 || ty > lv.h - 3) continue;
+        if (lv.tiles[idx(lv, tx, ty)] === FLOOR) spot = { tx, ty };
+      }
+    }
+    if (!spot) return null;
+    const x = (spot.tx + 0.5) * TS, y = (spot.ty + 0.5) * TS;
+    lv.pickups.push({ item: 'bossKey', count: 1, x, y, originX: x, originY: y, phase: 'ground', age: 0,
+      delay: 0, rise: 30, source: 'other', alreadyCollected: false });
+    return spot;
+  }
+
+  function startMagmaAttack(boss, kind) {
+    const T = MAGMA_TUNING;
+    if (kind === 'breath') { boss.action = 'breathWarn'; boss.timer = T.breathWarn; }
+    else if (kind === 'slash') { boss.action = 'slashWarn'; boss.timer = T.slashWarn; }
+    else if (kind === 'incinerate') { boss.action = 'incinerateWarn'; boss.timer = T.incinerateWarn; }
+    else if (kind === 'downfall') { boss.action = 'downfallMove'; boss.timer = 0; }
+    else { boss.action = 'evolveCharge'; boss.timer = T.evolveCharge; boss.glow = 1; }
+  }
+
+  function fireMagmaShot(boss, speed, damage, radius) {
+    const dx = player.x - boss.x, dy = player.y - boss.y, dist = Math.hypot(dx, dy) || 1;
+    magmaFx.shots.push({ x: boss.x, y: boss.y, vx: dx / dist * speed, vy: dy / dist * speed,
+      damage, r: radius, life: 4 });
+    Sound.throwDynamite();
+  }
+
+  // The swing is judged once, at release, against the way the boss faced.
+  function magmaSlash(boss) {
+    const T = MAGMA_TUNING, reach = T.slashReach[boss.phase] + BALANCE.playerRadius;
+    const dx = player.x - boss.x, dy = player.y - boss.y, dist = Math.hypot(dx, dy);
+    let diff = Math.abs(Math.atan2(dy, dx) - boss.angle);
+    if (diff > Math.PI) diff = TAU - diff;
+    if (dist <= reach && diff <= T.slashArc) hurtPlayer(T.slashDamage[boss.phase], Math.atan2(dy, dx));
+    shake(1); Sound.rockBreak();
+  }
+
+  function spawnMagmaBlob() {
+    const T = MAGMA_TUNING, cx = level.pedestal.x, cy = level.pedestal.y;
+    const a = rand(0, TAU), d = Math.sqrt(rand(0, 1)) * T.arenaReach * TS;
+    const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+    if (collidesAt(x, y, 6)) return;
+    magmaFx.blobs.push({ x, y, t: T.blobFall, landed: false });
+  }
+
+  function updateMagmaFx(dt) {
+    const T = MAGMA_TUNING, fx = magmaFx;
+    for (const b of fx.blobs) {
+      b.t -= dt;
+      if (b.t > 0) continue;
+      b.landed = true;
+      if (Math.hypot(player.x - b.x, player.y - b.y) <= T.blobRadius + BALANCE.playerRadius) {
+        hurtPlayer(T.blobDamage, Math.atan2(player.y - b.y, player.x - b.x));
+      }
+      fx.pools.push({ x: b.x, y: b.y, time: rand(T.poolTime[0], T.poolTime[1]) });
+      burst(b.x, b.y, 10, ['#ff7a2a', '#ffd08a'], 90, 0.5, 0.06);
+    }
+    fx.blobs = fx.blobs.filter((b) => !b.landed);
+    for (const p of fx.pools) {
+      p.time -= dt;
+      if (state.mode === 'playing' && Math.hypot(player.x - p.x, player.y - p.y) <= T.poolRadius) {
+        state.hp = Math.max(0, state.hp - T.poolDps * dt);
+        if (state.hp <= 0) die();
+      }
+    }
+    fx.pools = fx.pools.filter((p) => p.time > 0);
+    for (const s of fx.shots) {
+      s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+      if (s.life <= 0 || collidesAt(s.x, s.y, s.r * 0.5)) { s.life = 0; continue; }
+      if (Math.hypot(player.x - s.x, player.y - s.y) <= s.r + BALANCE.playerRadius) {
+        hurtPlayer(s.damage, Math.atan2(s.vy, s.vx));
+        s.life = 0;
+      }
+    }
+    fx.shots = fx.shots.filter((s) => s.life > 0);
+  }
+
+  function updateMagmaWarden(dt) {
+    if (!level || level.id !== 'stage20' || state.mode !== 'playing') return;
+    updateMagmaFx(dt);
+    const boss = magmaWarden;
+    if (!boss || boss.dead) return;
+    const T = MAGMA_TUNING;
+    boss.flash = Math.max(0, boss.flash - dt);
+    const dx = player.x - boss.x, dy = player.y - boss.y;
+    if (boss.action === 'idle' || boss.action === 'recover') {
+      boss.timer -= dt;
+      if (boss.timer > 0) return;
+      const list = MAGMA_ATTACKS[boss.phase];
+      startMagmaAttack(boss, list[randInt(0, list.length - 1)]);
+      return;
+    }
+    if (boss.action === 'breathWarn' || boss.action === 'slashWarn' || boss.action === 'incinerateWarn' || boss.action === 'evolveCharge') {
+      boss.angle = Math.atan2(dy, dx); // a warning tracks the player until it is released
+      boss.timer -= dt;
+      if (boss.timer > 0) return;
+      if (boss.action === 'breathWarn') { boss.action = 'breath'; boss.shotsLeft = T.breathShots; boss.timer = 0; }
+      else if (boss.action === 'incinerateWarn') { fireMagmaShot(boss, T.incinerateSpeed, T.incinerateDamage, T.incinerateRadius); boss.action = 'recover'; boss.timer = 1.4; }
+      else if (boss.action === 'slashWarn') { magmaSlash(boss); boss.action = 'slash'; boss.timer = T.slashTime; }
+      else { boss.action = 'evolveDash'; boss.dashAngle = boss.angle; boss.dashTravel = 0; boss.hit = false; }
+      return;
+    }
+    if (boss.action === 'breath') {
+      boss.timer -= dt;
+      if (boss.timer > 0) return;
+      if (boss.shotsLeft > 0) {
+        boss.shotsLeft -= 1;
+        fireMagmaShot(boss, T.breathSpeed, T.breathDamage, 10);
+        boss.timer += T.breathGap;
+      } else { boss.action = 'recover'; boss.timer = 1.4; }
+      return;
+    }
+    if (boss.action === 'slash') {
+      boss.timer -= dt;
+      if (boss.timer <= 0) { boss.action = 'recover'; boss.timer = 1.0; }
+      return;
+    }
+    if (boss.action === 'downfallMove') {
+      const cx = level.pedestal.x, cy = level.pedestal.y;
+      const dist = Math.hypot(cx - boss.x, cy - boss.y), step = T.downfallSpeed * dt;
+      if (dist <= step) { boss.x = cx; boss.y = cy; boss.action = 'downfall'; boss.timer = T.downfallTime; boss.blobTimer = 0; }
+      else { boss.x += (cx - boss.x) / dist * step; boss.y += (cy - boss.y) / dist * step; }
+      return;
+    }
+    if (boss.action === 'downfall') {
+      boss.timer -= dt; boss.blobTimer -= dt;
+      if (boss.blobTimer <= 0) { boss.blobTimer += T.blobInterval; spawnMagmaBlob(); }
+      if (boss.timer <= 0) { boss.action = 'recover'; boss.timer = 1.5; }
+      return;
+    }
+    if (boss.action === 'evolveDash') {
+      const step = T.evolveSpeed * dt;
+      const nx = boss.x + Math.cos(boss.dashAngle) * step, ny = boss.y + Math.sin(boss.dashAngle) * step;
+      if (collidesAt(nx, ny, boss.r) || boss.dashTravel >= T.evolveLength) {
+        boss.action = 'recover'; boss.timer = 1.5; boss.glow = 0; return;
+      }
+      boss.x = nx; boss.y = ny; boss.dashTravel += step;
+      if (!boss.hit && Math.hypot(player.x - boss.x, player.y - boss.y) <= boss.r + BALANCE.playerRadius) {
+        boss.hit = true;
+        hurtPlayer(T.evolveDamage, Math.atan2(player.y - boss.y, player.x - boss.x));
+      }
+    }
+  }
+
+  // Volcanic-rock arena: one round floor, the pedestal at its heart, the way
+  // back up at the south, and a Vulcanite door on the rim at the upper right.
+  function buildStage20() {
+    const lv = makeLevel('stage20', 'The Center', 59, 59, false);
+    const center = 29;
+    for (let ty = 1; ty < lv.h - 1; ty++) for (let tx = 1; tx < lv.w - 1; tx++) {
+      if (Math.hypot(tx - center, ty - center) <= 24.3) lv.tiles[idx(lv, tx, ty)] = FLOOR;
+    }
+    const doorArc = (tx, ty) => {
+      const a = Math.atan2(center - ty, tx - center);
+      return a >= 0.7 && a <= 0.85;
+    };
+    // The outer rim behind the door is solid rock, so the door is the only way out.
+    for (let ty = 1; ty < lv.h - 1; ty++) for (let tx = 1; tx < lv.w - 1; tx++) {
+      const d = Math.hypot(tx - center, ty - center);
+      if (d >= 23 && d <= 24.3 && doorArc(tx, ty)) lv.tiles[idx(lv, tx, ty)] = WALL;
+    }
+    lv.vaultDoor = [];
+    for (let ty = 1; ty < lv.h - 1; ty++) for (let tx = 1; tx < lv.w - 1; tx++) {
+      const d = Math.hypot(tx - center, ty - center);
+      if (d >= 22 && d < 23 && doorArc(tx, ty)) lv.vaultDoor.push({ tx, ty });
+    }
+    for (const d of lv.vaultDoor) lv.tiles[idx(lv, d.tx, d.ty)] = VAULT_DOOR;
+    lv.vaultKey = 'bossKey';
+    lv.downTarget = 'stage21';
+    lv.stairsUp = { tx: center, ty: 51 }; lv.upTarget = 'stage19';
+    lv.tiles[idx(lv, center, 51)] = STAIRS_UP;
+    lv.spawn = { x: (center + 0.5) * TS, y: 49.5 * TS };
+    lv.pedestal = { x: (center + 0.5) * TS, y: (center + 0.5) * TS };
+    return captureOriginalTiles(lv);
+  }
+
+  function drawMagmaWarden(ox, oy) {
+    if (!magmaWarden || magmaWarden.dead || !level || level.id !== 'stage20') return;
+    const boss = magmaWarden, x = boss.x + ox, y = boss.y + oy;
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = 'rgba(0,0,0,0.58)'; ctx.beginPath(); ctx.ellipse(0, 22, 36, 12, 0, 0, TAU); ctx.fill();
+    ctx.shadowColor = boss.glow > 0 || boss.phase === 3 ? '#ff7a2a' : '#c4481e';
+    ctx.shadowBlur = boss.glow > 0 ? 26 : 16;
+    ctx.fillStyle = boss.flash > 0 ? '#ffe2c4' : '#2e1208';
+    ctx.beginPath(); ctx.moveTo(-22, -22); ctx.lineTo(-36, 24); ctx.lineTo(36, 24); ctx.lineTo(22, -22); ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = boss.flash > 0 ? '#fff0dc' : '#6a2c12';
+    ctx.beginPath(); ctx.moveTo(-18, -26); ctx.lineTo(0, -40); ctx.lineTo(18, -26); ctx.lineTo(14, 6);
+    ctx.lineTo(0, 14); ctx.lineTo(-14, 6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#3a170b'; ctx.beginPath(); ctx.arc(0, -42, 15, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#4a1d0c'; ctx.beginPath(); ctx.moveTo(-15, -50); ctx.lineTo(-24, -68); ctx.lineTo(-9, -56);
+    ctx.lineTo(0, -66); ctx.lineTo(9, -56); ctx.lineTo(24, -68); ctx.lineTo(15, -50); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffb35a'; ctx.shadowColor = '#ff8a2a'; ctx.shadowBlur = 10;
+    ctx.fillRect(-10, -45, 7, 3); ctx.fillRect(3, -45, 7, 3); ctx.shadowBlur = 0;
+    // The magma staff, with its orb glowing at the top.
+    ctx.save(); ctx.translate(30, -4); ctx.rotate(-0.25);
+    ctx.fillStyle = '#4a2a1a'; ctx.fillRect(-3, -50, 6, 74);
+    ctx.shadowColor = '#ff6a1a'; ctx.shadowBlur = 18; ctx.fillStyle = '#ff8c3a';
+    ctx.beginPath(); ctx.arc(0, -58, 10, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawMagmaFx(ox, oy) {
+    if (!level || level.id !== 'stage20') return;
+    const boss = magmaWarden, T = MAGMA_TUNING;
+    ctx.save();
+    if (boss && !boss.dead && boss.action.endsWith('Warn')) {
+      const flash = Math.sin(state.time * 19) > 0;
+      ctx.strokeStyle = flash ? 'rgba(255, 80, 60, 0.95)' : 'rgba(255, 140, 90, 0.6)';
+      ctx.lineWidth = 3; ctx.setLineDash([10, 8]);
+      ctx.beginPath(); ctx.moveTo(boss.x + ox, boss.y + oy);
+      ctx.lineTo(boss.x + ox + Math.cos(boss.angle) * 160, boss.y + oy + Math.sin(boss.angle) * 160);
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    if (boss && !boss.dead && boss.action === 'evolveCharge') {
+      const k = clamp(1 - boss.timer / T.evolveCharge, 0, 1);
+      ctx.strokeStyle = 'rgba(255, 150, 60, 0.9)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(boss.x + ox, boss.y + oy, boss.r + 10 + k * 26, 0, TAU); ctx.stroke();
+    }
+    for (const p of magmaFx.pools) {
+      ctx.fillStyle = `rgba(255, 90, 30, ${(0.45 + 0.15 * Math.sin(state.time * 8 + p.x)).toFixed(3)})`;
+      ctx.beginPath(); ctx.ellipse(p.x + ox, p.y + oy, T.poolRadius, T.poolRadius * 0.7, 0, 0, TAU); ctx.fill();
+    }
+    for (const b of magmaFx.blobs) {
+      const k = clamp(1 - b.t / T.blobFall, 0, 1), size = 6 + 14 * k;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.beginPath(); ctx.ellipse(b.x + ox, b.y + oy, size, size * 0.6, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ff7a2a'; ctx.shadowColor = '#ff5a1a'; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.arc(b.x + ox, b.y + oy - (1 - k) * 160, 9, 0, TAU); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    for (const s of magmaFx.shots) {
+      ctx.fillStyle = '#ff8c3a'; ctx.shadowColor = '#ff5a1a'; ctx.shadowBlur = 14;
+      ctx.beginPath(); ctx.arc(s.x + ox, s.y + oy, s.r, 0, TAU); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    ctx.restore();
   }
 
   /* ------------------------------------------------------------ Prospectors */
@@ -5763,19 +6106,20 @@
     if (!doors.some((d) => getTile(d.tx, d.ty) === VAULT_DOOR)) return;
     const p = playerTile();
     if (!doors.some((d) => Math.hypot(p.tx - d.tx, p.ty - d.ty) <= 1.5)) return;
-    if (countItem('masterKey') > 0) {
-      removeItem('masterKey', 1);
+    const key = level.vaultKey || 'masterKey';
+    if (countItem(key) > 0) {
+      removeItem(key, 1);
       for (const d of doors) {
         setTile(d.tx, d.ty, STAIRS_DOWN);
         level.originalTiles[idx(level, d.tx, d.ty)] = STAIRS_DOWN;
       }
-      showToast('The Master Key turns. The Vulcanite door grinds open.');
+      showToast(key === 'bossKey' ? 'The Boss Key turns. The Vulcanite door grinds open.' : 'The Master Key turns. The Vulcanite door grinds open.');
       Sound.stairs();
       return;
     }
     if (vaultHintTimer <= 0) {
       vaultHintTimer = 4;
-      showToast('A Vulcanite door. Only the Master Key can open it.');
+      showToast(`A Vulcanite door. Only the ${key === 'bossKey' ? 'Boss Key' : 'Master Key'} can open it.`);
     }
   }
 
@@ -5791,10 +6135,10 @@
     }
     const target = stairsUnderPlayer();
     if (!target) return;
-    if (target === 'stage20') {
-      // The Warden's chamber is not built yet, so the door stays a dead end for now.
+    if (target === 'stage21') {
+      // The Treasury is not built yet, so its door stays shut for now.
       state.transitionLock = 2;
-      showToast("The Warden's chamber is not open yet.");
+      showToast("The Warden's Treasury is not open yet.");
       return;
     }
 
@@ -5822,6 +6166,7 @@
       stage17: { kicker: 'Stage 17', subtitle: 'The ground has begun to soften.' },
       stage18: { kicker: 'Stage 18', subtitle: 'The hearth of magma' },
       stage19: { kicker: 'Stage 19', subtitle: "The Warden's pulse can be felt from here" },
+      stage20: { kicker: 'Stage 20', subtitle: 'The Warden of Magma waits at the centre' },
       special: { kicker: 'Secret Area', subtitle: 'A secluded mercury paradise' },
     };
     const area = descriptions[lv.id];
@@ -5979,6 +6324,7 @@
     if (id === 'stage17') refreshMeltingSandsOres(levels.stage17);
     if (id === 'stage18' && !levels.stage18) levels.stage18 = buildStage18();
     if (id === 'stage19' && !levels.stage19) levels.stage19 = buildStage19();
+    if (id === 'stage20' && !levels.stage20) levels.stage20 = buildStage20();
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -5994,6 +6340,7 @@
       prev.explosions.length = 0;
       prev.boneProjectiles.length = 0;
       if (prev.id === 'stage10') warden = null; // an unfinished fight can be retried
+      if (prev.id === 'stage20') { magmaWarden = null; clearMagmaFx(); }
     }
     level = levels[id];
     syncWardenUI();
@@ -6035,6 +6382,9 @@
         spawnY = (exit.ty + 0.5) * TS;
       }
     }
+
+    // Coming back up from the Center puts you beside the Vulcanite door.
+    if (prev && prev.id === 'stage20' && id === 'stage19') { spawnX = 78.5 * TS; spawnY = 3.5 * TS; }
 
     player.x = spawnX;
     player.y = spawnY;
@@ -6279,6 +6629,7 @@
     updateBoneProjectiles(dt);
     if (state.mode !== 'playing') return;
     updateWarden(dt);
+    updateMagmaWarden(dt);
     if (state.mode !== 'playing') return;
     updateProspectors(dt);
     if (state.mode !== 'playing') return;
@@ -6402,6 +6753,7 @@
     drawGraveDiggers(ox, oy);
     drawInfectedSkeletons(ox, oy);
     drawWarden(ox, oy);
+    drawMagmaWarden(ox, oy);
     drawPlayer(ox, oy);
     drawParticles(ox, oy);
     drawFloaters(ox, oy);
@@ -6410,6 +6762,7 @@
     drawGlow(ox, oy);
     drawPoisonEffects(ox, oy);
     drawWardenEffects(ox, oy); // danger indicators remain legible in the dark
+    drawMagmaFx(ox, oy);
     drawBoneProjectiles(ox, oy);
     drawDynamites(ox, oy);
     drawMelterBursts(ox, oy);
@@ -8332,7 +8685,7 @@
 
   function drawPoisonEffects(ox, oy) {
     const marked = [...slimes, ...moles, ...spiders, ...golems, ...level.prospectors,
-      ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : [])];
+      ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : []), ...(magmaWarden ? [magmaWarden] : [])];
     if (state.poisonTime > 0) marked.push({ x: player.x, y: player.y, r: BALANCE.playerRadius, poisonTime: state.poisonTime });
     ctx.save();
     for (const enemy of marked) {
@@ -9505,6 +9858,7 @@
     el.inventoryMenu.classList.add('is-hidden');
     state.elevatorUnlocked = false;
     state.wardenDefeated = false;
+    state.magmaWardenDefeated = false;
     state.voidPowerTime = state.voidPowerCooldown = 0;
     warden = null;
     syncWardenUI(); syncVoidUI();
@@ -9682,7 +10036,7 @@
   // One deliberate browser save, plus portable JSON files. A new run never
   // overwrites the browser slot until the player explicitly saves again.
   const SAVE_FORMAT = 'mining-simulator-save';
-  const SAVE_VERSION = 19;
+  const SAVE_VERSION = 20;
   const SUPPORTED_SAVE_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, SAVE_VERSION];
   // Keep the original browser key so existing manual slots remain visible.
   const SAVE_KEY = 'cuddly-train.mining-simulator.save.v1';
@@ -9705,7 +10059,7 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, stage19: buildStage19, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, stage19: buildStage19, stage20: buildStage20, special: buildSpecialCave,
   };
   const AREA_NAMES = {
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
@@ -9840,7 +10194,7 @@
         time: state.time, tool: state.tool, bagPage: state.bagPage,
         mercuryDiscovered: state.mercuryDiscovered,
         elevatorUnlocked: state.elevatorUnlocked,
-        wardenDefeated: state.wardenDefeated, voidPowerTime: state.voidPowerTime,
+        wardenDefeated: state.wardenDefeated, magmaWardenDefeated: state.magmaWardenDefeated, voidPowerTime: state.voidPowerTime,
         voidPowerCooldown: state.voidPowerCooldown,
         invuln: state.invuln, cooldown: state.cooldown, transitionLock: state.transitionLock,
         swingDir: state.swingDir,
@@ -10042,7 +10396,7 @@
     saveObject(raw);
     if (typeof raw.item !== 'string' || !Object.hasOwn(ITEMS, raw.item) || ITEMS[raw.item].isTool ||
         (version < 14 && ['obsidian', 'bone'].includes(raw.item)) || (version < 15 && raw.item === 'nickel') || (version < 17 && raw.item === 'magma') ||
-        (version < 19 && V19_ITEMS.includes(raw.item))) saveError();
+        (version < 19 && V19_ITEMS.includes(raw.item)) || (version < 20 && V20_ITEMS.includes(raw.item))) saveError();
     if (!['ground', 'flying'].includes(raw.phase) || !['other', 'mining', 'melter', 'prospector', 'golem'].includes(raw.source)) saveError();
     const p = {
       item: raw.item, count: saveInteger(raw.count, 1, MAX_SAVED_COUNT),
@@ -10412,6 +10766,7 @@
       bagPage: data.version >= 10 ? saveInteger(savedState.bagPage, 0, 1) : 0,
       elevatorUnlocked: data.version >= 3 ? saveBoolean(savedState.elevatorUnlocked) : false,
       wardenDefeated: data.version >= 6 ? saveBoolean(savedState.wardenDefeated) : false,
+      magmaWardenDefeated: data.version >= 20 ? saveBoolean(savedState.magmaWardenDefeated) : false,
       voidPowerTime: data.version >= 6 ? saveNumber(savedState.voidPowerTime, 0, BALANCE.voidPowerDuration) : 0,
       voidPowerCooldown: data.version >= 6 ? saveNumber(savedState.voidPowerCooldown, 0, BALANCE.voidPowerCooldown) : 0,
       invuln: saveNumber(savedState.invuln, 0), cooldown: saveNumber(savedState.cooldown, 0),
@@ -10439,7 +10794,7 @@
       if (typeof cell.item !== 'string' || !Object.hasOwn(ITEMS, cell.item) ||
           (data.version < 14 && ['obsidian', 'bone', 'obsidianPickaxe', 'boneDagger'].includes(cell.item)) ||
           (data.version < 15 && cell.item === 'nickel') || (data.version < 17 && cell.item === 'magma') ||
-          (data.version < 19 && V19_ITEMS.includes(cell.item))) saveError();
+          (data.version < 19 && V19_ITEMS.includes(cell.item)) || (data.version < 20 && V20_ITEMS.includes(cell.item))) saveError();
       const def = ITEMS[cell.item];
       if (def.isTool) {
         if (data.version < 10 || (expectedKind && def.kind !== expectedKind) || saveInteger(cell.count, 1, 1) !== 1) saveError();
@@ -10470,7 +10825,7 @@
         (data.version < 5 && STAGE9_ITEMS.has(item)) || (data.version < 6 && STAGE10_ITEMS.has(item)) ||
         (data.version < 7 && CAVERN_TEMPLE_ITEMS.has(item)) || (data.version < 9 && item === 'basalt') ||
         (data.version < 10 && ['liquidSilver', 'liquidTitanium'].includes(item)) ||
-        (data.version < 14 && ['obsidian', 'bone'].includes(item)) || (data.version < 15 && item === 'nickel') || (data.version < 17 && item === 'magma') || (data.version < 19 && V19_ITEMS.includes(item))) && !Object.hasOwn(rawStorage, item)
+        (data.version < 14 && ['obsidian', 'bone'].includes(item)) || (data.version < 15 && item === 'nickel') || (data.version < 17 && item === 'magma') || (data.version < 19 && V19_ITEMS.includes(item)) || (data.version < 20 && V20_ITEMS.includes(item))) && !Object.hasOwn(rawStorage, item)
         ? 0 : saveInteger(rawStorage[item], 0, MAX_SAVED_COUNT)]));
     const hasMercury = nextStorage.mercury > 0 || nextInventory.some((cell) =>
       cell && (cell.item === 'mercury' || (ITEMS[cell.item].isTool && cell.mercury))) ||
@@ -10497,7 +10852,8 @@
         (data.version < 16 && Object.hasOwn(savedAreas, 'stage16')) ||
         (data.version < 17 && Object.hasOwn(savedAreas, 'stage17')) ||
         (data.version < 18 && Object.hasOwn(savedAreas, 'stage18')) ||
-        (data.version < 19 && Object.hasOwn(savedAreas, 'stage19'))) saveError();
+        (data.version < 19 && Object.hasOwn(savedAreas, 'stage19')) ||
+        (data.version < 20 && Object.hasOwn(savedAreas, 'stage20'))) saveError();
     for (const id of Object.keys(AREA_BUILDERS)) {
       nextLevels[id] = Object.hasOwn(savedAreas, id) ? restoreArea(savedAreas[id], id, data.version, exitLayouts) : null;
     }
@@ -10603,6 +10959,7 @@
     for (const id of Object.keys(AREA_BUILDERS)) levels[id] = saved.levels[id];
     level = levels[saved.currentLevel];
     warden = saved.warden;
+    magmaWarden = null; clearMagmaFx(); // an unfinished Magma fight restarts whole
     for (let i = 0; i < inventory.length; i++) inventory[i] = saved.inventory[i];
     for (const item of RESOURCE_ITEMS) storage[item] = saved.storage[item];
     equipment.pickaxe = saved.equipment.pickaxe; equipment.sword = saved.equipment.sword;
@@ -10626,6 +10983,7 @@
     selectedInventory = null; discardArmed = false;
     state.elevatorUnlocked = saved.state.elevatorUnlocked;
     state.wardenDefeated = saved.state.wardenDefeated;
+    state.magmaWardenDefeated = saved.state.magmaWardenDefeated;
     state.voidPowerTime = saved.state.voidPowerTime;
     state.voidPowerCooldown = saved.state.voidPowerCooldown;
     state.invuln = saved.state.invuln;
@@ -11264,6 +11622,11 @@
     WET, COBALT, QUARTZ, IRIDIUM, TITANIUM, MERCURY, RUBY, SAPPHIRE, DARKSTONE, BLACK_AMETHYST,
     AMETHYST, MOSSY_STONE, DIAMOND, BASALT, OBSIDIAN, BONE, NICKEL, MAGMA, STAIRS_DOWN, STAIRS_UP,
     VULCANITE, VAULT_DOOR, MAGMA_ROCK, KEY_ROCK,
+    MAGMA_ATTACKS, MAGMA_TUNING, MAGMA_HP, updateMagmaWarden, damageMagmaWarden, useMagmaPedestal,
+    magmaWardenActive, spawnBossKey, buildStage20, updateVaultDoor, updateTransition, clearMagmaFx, useTool, inflictEnemyPoison,
+    get magmaWarden() { return magmaWarden; },
+    set magmaWarden(v) { magmaWarden = v; },
+    get magmaFx() { return magmaFx; },
     get level() { return level; },
     levels,
     getTile,
