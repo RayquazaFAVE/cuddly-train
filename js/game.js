@@ -337,6 +337,8 @@
     // Its roaming speed is an assumption (the spec gives none).
     // The body is 15 tiles long, split into pieces, and bends as the head turns.
     serpentLength: 15 * TS, serpentHalfWidth: TS, serpentSpeed: 2 * TS, serpentTouchDamage: 100,
+    serpentHp: 150, transformMax: 100, transformMineGain: 1, transformHitGain: 4, transformDuration: 20,
+    igniteChance: 0.25, igniteFraction: 0.1, igniteMin: 3, igniteMax: 10,
     serpentTurnRate: 2.4, serpentRetargetMin: 1.2, serpentRetargetMax: 2.5,
     serpentPieces: 5, serpentTrailSpacing: TS / 2,
     // A Magma Golem a serpent runs into is reactivated into a frenzy: twice as fast,
@@ -434,6 +436,9 @@
     wardenHpFill: document.getElementById('warden-hp-fill'),
     wardenPhase: document.getElementById('warden-phase'),
     wardenName: document.getElementById('warden-name'),
+    transformHud: document.getElementById('transform-hud'),
+    transformFill: document.getElementById('transform-fill'),
+    transformStatus: document.getElementById('transform-status'),
     voidPower: document.getElementById('void-power'),
     voidStatus: document.getElementById('void-status'),
     stageName: document.getElementById('stage-name'),
@@ -678,6 +683,7 @@
     elevatorUnlocked: false, // reactivated at Stage 7 or Home after reaching Stage 7
     wardenDefeated: false, // the Core is permanent for the current run
     magmaWardenDefeated: false, // the Warden of Magma falls once; its Boss Key is spawned then
+    transformMeter: 0, transformTime: 0, // Scorching Evolution: the meter, and seconds left as a Magma Beast
     voidPowerTime: 0,
     voidPowerCooldown: 0,
     hp: BALANCE.playerMaxHp,
@@ -736,6 +742,8 @@
   let warden = null; // active only while the Stage 10 encounter is in progress
   let magmaWarden = null; // the Stage 20 boss; never saved, so an unfinished fight restarts
   let magmaFx = { shots: [], pools: [], blobs: [] };
+  let transformSword = null; // the sword put away while Scorching Evolution lasts
+  let fistSweep = false; // true only during a Magma Fist swing
   const particles = [];
   const floaters = [];
   const melterBursts = [];
@@ -2376,6 +2384,7 @@
     if (!Number.isInteger(index) || index < 0 || index >= inventory.length) return false;
     const tool = inventory[index], def = tool && ITEMS[tool.item];
     if (!def || !def.isTool) return false;
+    if (transformActive()) { showToast('Your tools wait until the Beast fades.'); return false; }
     inventory[index] = equipment[def.kind]; equipment[def.kind] = tool;
     selectedInventory = null; discardArmed = false;
     syncBag(); refreshStation(); return true;
@@ -3193,6 +3202,9 @@
           else if (level.golemShrine && Math.hypot(player.x - level.golemShrine.x, player.y - level.golemShrine.y) <= 2.5 * TS) useGolemShrine();
         }
         break;
+      case 'KeyC':
+        activateScorchingEvolution();
+        break;
       case 'KeyX':
         activateVoidPower();
         break;
@@ -3311,6 +3323,7 @@
 
   function swing() {
     if (state.cooldown > 0 || state.mode !== 'playing') return;
+    if (state.tool === 'sword' && transformActive()) { Sound.init(); magmaFistSwing(); return; }
     if (!equipment[state.tool]) { showToast(`Equip a ${state.tool} in your inventory first.`); return; }
     Sound.init();
 
@@ -3409,6 +3422,7 @@
     } else setTile(tx, ty, secretSeam ? STAIRS_DOWN : FLOOR);
     if (def.permanentMine) level.originalTiles[idx(level, tx, ty)] = FLOOR;
     useTool('pickaxe');
+    addTransformCharge(BALANCE.transformMineGain);
 
     if (def.drop) {
       const amount = ['stone', 'darkstone', 'basalt'].includes(def.drop) ? randInt(1, 2) : 1;
@@ -3453,7 +3467,8 @@
       if (diff > BALANCE.swordArc && dist > 6) continue;
 
       hitAny = true;
-      const damage = playerSwordDamage(s);
+      if (fistSweep) rollIgnite(s); else addTransformCharge(BALANCE.transformHitGain);
+      const damage = fistSweep ? magmaFistDamage() : playerSwordDamage(s);
       if (s.kind === 'mole') damageMole(s, damage, ang);
       else if (s.kind === 'spider' || s.kind === 'crabock') damageSpider(s, damage, ang);
       else if (s.kind === 'scorpion') damageScorpion(s, damage, ang);
@@ -4358,7 +4373,7 @@
     const trail = [];
     const count = Math.round(BALANCE.serpentLength / spacing);
     for (let i = 1; i <= count; i++) trail.push({ x: x - Math.cos(angle) * spacing * i, y: y - Math.sin(angle) * spacing * i });
-    return { x, y, angle, targetX: x, targetY: y, retarget: 0, trail };
+    return { kind: 'serpent', x, y, angle, targetX: x, targetY: y, retarget: 0, trail };
   }
 
   function pickSerpentTarget(s, area = level) {
@@ -4503,7 +4518,10 @@
           golem.chasePathTimer = 0;
         }
       }
-      if (golem.moved >= golem.moveLimit - 1e-7) {
+      if (golem.moved >= golem.moveLimit - 1e-7 && golem.ignite) {
+        // Ignited: the step limit is held until the fire goes out.
+        golem.moved = 0; golem.igniteHold = true;
+      } else if (golem.moved >= golem.moveLimit - 1e-7) {
         golem.moved = 0;
         golem.disabled = BALANCE.golemDisabledTime;
         golem.knockX = golem.knockY = 0;
@@ -5560,6 +5578,205 @@
       ctx.beginPath(); ctx.arc(s.x + ox, s.y + oy, s.r, 0, TAU); ctx.fill();
       ctx.shadowBlur = 0;
     }
+    ctx.restore();
+  }
+
+  /* ------------------------------------------ Scorching Evolution (Magma Beast) */
+
+  // The spec leaves the meter's size, its gain and the Beast's length open. These
+  // values sit in BALANCE so they can be changed in one place.
+  function transformActive() {
+    return state.transformTime > 0;
+  }
+
+  // Magma Fists hit for twice the stored sword's damage plus ten.
+  function magmaFistDamage() {
+    const base = transformSword ? TOOL_MATERIALS[ITEMS[transformSword.item].material].damage : BALANCE.swordDamage;
+    return 2 * (base + 10);
+  }
+
+  function addTransformCharge(amount) {
+    if (!state.magmaWardenDefeated || transformActive()) return;
+    state.transformMeter = Math.min(BALANCE.transformMax, state.transformMeter + amount);
+    syncTransformUI();
+  }
+
+  function syncTransformUI() {
+    const shown = !!state.magmaWardenDefeated && !!level && state.mode !== 'menu';
+    el.transformHud.classList.toggle('is-hidden', !shown);
+    if (!shown) return;
+    const fill = transformActive() ? 1 : clamp(state.transformMeter / BALANCE.transformMax, 0, 1);
+    el.transformFill.style.width = `${fill * 100}%`;
+    el.transformStatus.textContent = transformActive() ? `BEAST · ${Math.ceil(state.transformTime)}s`
+      : state.transformMeter >= BALANCE.transformMax ? 'READY · press C'
+        : `${Math.floor(state.transformMeter)}%`;
+  }
+
+  function activateScorchingEvolution() {
+    if (state.mode !== 'playing' || !state.magmaWardenDefeated || transformActive()) return false;
+    if (state.transformMeter < BALANCE.transformMax) {
+      showToast('The Transformation Meter is not full yet.');
+      return false;
+    }
+    transformSword = equipment.sword;
+    equipment.sword = null;
+    state.transformMeter = 0;
+    state.transformTime = BALANCE.transformDuration;
+    // No poison carries over into the Beast.
+    state.poisonTime = 0; state.poisonDistance = 0; syncPoisonUI();
+    syncBag(); syncTransformUI();
+    showToast('Scorching Evolution! Magma Fists take the weapon slot.');
+    Sound.forge();
+    return true;
+  }
+
+  // Ends the Beast and gives the sword back. Saving and dying call this too,
+  // so the sword is never lost from the save or the equipment slot.
+  function endScorchingEvolution() {
+    // The timer may already be at zero when this runs, so test what is still held.
+    if (!transformSword && !transformActive()) return;
+    state.transformTime = 0;
+    if (transformSword && !equipment.sword) equipment.sword = transformSword;
+    transformSword = null;
+    syncBag(); syncTransformUI();
+  }
+
+  function updateScorchingEvolution(dt) {
+    if (transformActive() && state.mode === 'playing') {
+      state.transformTime = Math.max(0, state.transformTime - dt);
+      if (state.transformTime <= 0) {
+        endScorchingEvolution();
+        showToast('The Beast fades. Your sword is back in hand.');
+      }
+    }
+    syncTransformUI();
+  }
+
+  function magmaFistSwing() {
+    state.cooldown = BALANCE.swordCooldown;
+    state.swingDir = aimAngle();
+    state.swingDouble = false;
+    Sound.swing();
+    // Fists never wear down, and they alone can hurt a Magma Serpent.
+    fistSweep = true;
+    let hit = false;
+    try { hit = swordSweep(); } finally { fistSweep = false; }
+    if (serpentFistSweep()) hit = true;
+    return hit;
+  }
+
+  function damageSerpent(serpent, amount) {
+    if (serpent.dead) return;
+    serpent.hp = (serpent.hp === undefined ? BALANCE.serpentHp : serpent.hp) - amount;
+    serpent.flash = 0.16;
+    floaters.push({ x: serpent.x, y: serpent.y - TS, text: String(amount),
+      color: '#ffd9a8', life: 0.7, maxLife: 0.7, vy: -52 });
+    if (serpent.hp > 0) return;
+    serpent.dead = true;
+    level.serpents = level.serpents.filter((s) => s !== serpent);
+    burst(serpent.x, serpent.y, 18, ['#ff7a2a', '#ffd08a'], 140, 0.6, 0.1);
+    Sound.rockBreak();
+  }
+
+  function serpentFistSweep() {
+    if (!level || !level.serpents) return false;
+    let hit = false;
+    for (const s of [...level.serpents]) {
+      if (s.dead) continue;
+      const dx = s.x - player.x, dy = s.y - player.y, dist = Math.hypot(dx, dy);
+      if (dist > BALANCE.swordRange + TS) continue;
+      let diff = Math.abs(Math.atan2(dy, dx) - state.swingDir);
+      if (diff > Math.PI) diff = TAU - diff;
+      if (diff > BALANCE.swordArc && dist > 6) continue;
+      hit = true;
+      rollIgnite(s);
+      damageSerpent(s, magmaFistDamage());
+    }
+    return hit;
+  }
+
+  // Magma Golems, Cinder Scorpions, Charred Prospectors and Magma Serpents are
+  // made of fire: ignition can sit on them, but it cannot burn them.
+  function isFireEnemy(enemy) {
+    return (enemy.kind === 'golem' && !!enemy.magma) || enemy.kind === 'scorpion' ||
+      (enemy.kind === 'prospector' && !!enemy.charred) || enemy.kind === 'serpent';
+  }
+
+  function rollIgnite(enemy) {
+    if (enemy.dead || rand(0, 1) >= BALANCE.igniteChance) return;
+    igniteEnemy(enemy, rand(BALANCE.igniteMin, BALANCE.igniteMax));
+  }
+
+  function igniteEnemy(enemy, seconds) {
+    if (enemy.dead) return;
+    const ig = enemy.ignite || { time: 0, progress: 0 };
+    ig.time = Math.max(ig.time, seconds);
+    enemy.ignite = ig;
+    // A Magma Golem that is deactivated wakes when it is set alight.
+    if (enemy.kind === 'golem' && enemy.magma && enemy.disabled > 0) {
+      enemy.disabled = 0; enemy.moved = 0; enemy.knockX = enemy.knockY = 0;
+      floaters.push({ x: enemy.x, y: enemy.y - enemy.r - 16, text: 'Reactivated!',
+        color: '#ffd08a', life: 1, maxLife: 1, vy: -28 });
+    }
+    floaters.push({ x: enemy.x, y: enemy.y - enemy.r - 12, text: 'Ignited!',
+      color: '#ff9a4d', life: 0.8, maxLife: 0.8, vy: -30 });
+  }
+
+  function damageOverTime(enemy, damage) {
+    if (enemy.kind === 'mole') damageMole(enemy, damage, 0, true);
+    else if (enemy.kind === 'spider' || enemy.kind === 'crabock') damageSpider(enemy, damage, 0, true);
+    else if (enemy.kind === 'scorpion') damageScorpion(enemy, damage, 0, true);
+    else if (enemy.kind === 'golem') damageGolem(enemy, damage, 0, true);
+    else if (enemy.kind === 'prospector') damageProspector(enemy, damage, 0, true);
+    else if (enemy.kind === 'graveDigger') damageGraveDigger(enemy, damage, 0, false, true);
+    else if (enemy.kind === 'infectedSkeleton' || enemy.kind === 'skeleton') damageInfectedSkeleton(enemy, damage, 0, true);
+    else if (enemy.kind === 'warden') damageWarden(enemy, damage);
+    else if (enemy.kind === 'magmaWarden') damageMagmaWarden(enemy, damage);
+    else if (enemy.kind === 'ghost') damageGhost(enemy, damage, 0);
+    else if (enemy.kind !== 'serpent') damageSlime(enemy, damage, 0, true);
+  }
+
+  // Ignition burns for ten percent of maximum health per second, in whole-second ticks.
+  function updateIgnitions(dt) {
+    if (state.mode !== 'playing' || !level) return;
+    const enemies = [...slimes, ...moles, ...spiders, ...scorpions, ...golems, ...level.prospectors,
+      ...ghosts, ...graveDiggers, ...infectedSkeletons, ...(warden ? [warden] : []),
+      ...(magmaWarden ? [magmaWarden] : []), ...(level.serpents || [])];
+    for (const enemy of enemies) {
+      const ig = enemy.ignite;
+      if (!ig) continue;
+      if (enemy.dead) { enemy.ignite = null; continue; }
+      const remaining = ig.time, elapsed = Math.max(0, Math.min(dt, remaining));
+      ig.time = remaining - dt;
+      if (!isFireEnemy(enemy) && enemy.maxHp) {
+        ig.progress += elapsed;
+        while (ig.progress >= 1 - 1e-9 && !enemy.dead) {
+          ig.progress = Math.max(0, ig.progress - 1);
+          damageOverTime(enemy, enemy.maxHp * BALANCE.igniteFraction);
+        }
+      }
+      if (ig.time <= 1e-9) {
+        enemy.ignite = null;
+        // A Magma Golem that reached its step limit while burning stays active
+        // until the fire is out, and deactivates only then.
+        if (enemy.igniteHold && !enemy.dead) {
+          enemy.igniteHold = false;
+          enemy.disabled = BALANCE.golemDisabledTime; enemy.moved = 0;
+          enemy.knockX = enemy.knockY = 0;
+          floaters.push({ x: enemy.x, y: enemy.y - enemy.r - 16, text: 'Disabled!',
+            color: '#d9ecf2', life: 1, maxLife: 1, vy: -28 });
+        }
+      }
+    }
+  }
+
+  function drawBeastAura(ox, oy) {
+    if (!transformActive() || !player) return;
+    const pulse = 0.5 + 0.5 * Math.sin(state.time * 9);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 120, 40, ${(0.45 + 0.35 * pulse).toFixed(3)})`;
+    ctx.lineWidth = 3; ctx.shadowColor = '#ff6a1a'; ctx.shadowBlur = 14;
+    ctx.beginPath(); ctx.arc(player.x + ox, player.y + oy, 20 + 4 * pulse, 0, TAU); ctx.stroke();
     ctx.restore();
   }
 
@@ -6630,6 +6847,8 @@
     if (state.mode !== 'playing') return;
     updateWarden(dt);
     updateMagmaWarden(dt);
+    updateScorchingEvolution(dt);
+    updateIgnitions(dt);
     if (state.mode !== 'playing') return;
     updateProspectors(dt);
     if (state.mode !== 'playing') return;
@@ -6763,6 +6982,7 @@
     drawPoisonEffects(ox, oy);
     drawWardenEffects(ox, oy); // danger indicators remain legible in the dark
     drawMagmaFx(ox, oy);
+    drawBeastAura(ox, oy);
     drawBoneProjectiles(ox, oy);
     drawDynamites(ox, oy);
     drawMelterBursts(ox, oy);
@@ -9859,6 +10079,7 @@
     state.elevatorUnlocked = false;
     state.wardenDefeated = false;
     state.magmaWardenDefeated = false;
+    transformSword = null; state.transformTime = 0; state.transformMeter = 0;
     state.voidPowerTime = state.voidPowerCooldown = 0;
     warden = null;
     syncWardenUI(); syncVoidUI();
@@ -9958,6 +10179,7 @@
   }
 
   function die() {
+    endScorchingEvolution();
     // Credit items already on their way before the death penalty is applied.
     settleFlyingPickups(level);
     state.mode = 'dead';
@@ -10178,6 +10400,7 @@
   }
 
   function createSaveText() {
+    endScorchingEvolution(); // the sword goes back into its slot before anything is written
     if (!level || !['playing', 'paused', 'station'].includes(state.mode)) {
       throw new Error('Start or resume a run before saving.');
     }
@@ -10585,7 +10808,7 @@
           saveObject(p);
           return { x: savePosition(p.x, lv.w * TS), y: savePosition(p.y, lv.h * TS) };
         });
-      return { x, y, angle, targetX, targetY, retarget, trail };
+      return { kind: 'serpent', x, y, angle, targetX, targetY, retarget, trail };
     });
     lv.prospectors = saveArray(raw.prospectors, 1024).map((p) => restoreEnemy(p, 'prospector', lv, version));
     lv.dynamites = saveArray(raw.dynamites, 1024).map((d) => {
@@ -10960,6 +11183,7 @@
     level = levels[saved.currentLevel];
     warden = saved.warden;
     magmaWarden = null; clearMagmaFx(); // an unfinished Magma fight restarts whole
+    transformSword = null; state.transformTime = 0; state.transformMeter = 0;
     for (let i = 0; i < inventory.length; i++) inventory[i] = saved.inventory[i];
     for (const item of RESOURCE_ITEMS) storage[item] = saved.storage[item];
     equipment.pickaxe = saved.equipment.pickaxe; equipment.sword = saved.equipment.sword;
@@ -11624,6 +11848,10 @@
     VULCANITE, VAULT_DOOR, MAGMA_ROCK, KEY_ROCK,
     MAGMA_ATTACKS, MAGMA_TUNING, MAGMA_HP, updateMagmaWarden, damageMagmaWarden, useMagmaPedestal,
     magmaWardenActive, spawnBossKey, buildStage20, updateVaultDoor, updateTransition, clearMagmaFx, useTool, inflictEnemyPoison,
+    activateScorchingEvolution, endScorchingEvolution, addTransformCharge, igniteEnemy, rollIgnite, updateIgnitions,
+    magmaFistSwing, magmaFistDamage, damageSerpent, serpentFistSweep, transformActive, updateScorchingEvolution,
+    isFireEnemy, syncTransformUI, drawBeastAura,
+    get transformSword() { return transformSword; },
     get magmaWarden() { return magmaWarden; },
     set magmaWarden(v) { magmaWarden = v; },
     get magmaFx() { return magmaFx; },

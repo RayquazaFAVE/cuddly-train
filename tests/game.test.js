@@ -9093,3 +9093,114 @@ test('a version-20 save keeps the Warden\'s defeat and the Boss Key, and a versi
   old.version = 19;
   assert.throws(() => createGame({ autoStart: false, legacyTools: false }).game.loadSaveText(JSON.stringify(old)));
 });
+
+// Scorching Evolution: the Transformation Meter, Magma Fists, ignition, and the Magma Serpent rule.
+function aimAt(game, target) {
+  game.camera.x = game.player.x; game.camera.y = game.player.y; game.pointer.inside = true;
+  game.pointer.x = target.x - game.camera.x + 1280 / 2; game.pointer.y = target.y - game.camera.y + 800 / 2;
+}
+function freshRun(area) {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel(area); suppressNewEnemySpawns(g.level);
+  g.state.invuln = 1e9; // the fights here are about damage to enemies, not to the player
+  return run;
+}
+
+test('the Transformation Meter stays empty until the Warden of Magma has fallen', () => {
+  const { game: g } = freshRun('stage19');
+  g.addTransformCharge(50);
+  assert.equal(g.state.transformMeter, 0, 'locked before the boss falls');
+  g.state.magmaWardenDefeated = true;
+  g.addTransformCharge(50);
+  assert.equal(g.state.transformMeter, 50);
+});
+
+test('Scorching Evolution needs a full meter, puts the sword away, and returns it when it fades', () => {
+  const { game: g } = freshRun('stage19');
+  g.equipment.sword = g.makeTool('vulcanite', 'sword');
+  const sword = g.equipment.sword;
+  g.state.magmaWardenDefeated = true;
+  g.state.transformMeter = 99;
+  assert.equal(g.activateScorchingEvolution(), false, 'a meter at 99 is not full');
+  g.state.transformMeter = 100;
+  assert.equal(g.activateScorchingEvolution(), true);
+  assert.equal(g.equipment.sword, null, 'the sword is put away');
+  assert.equal(g.transformSword, sword);
+  assert.equal(g.transformActive(), true);
+  assert.equal(g.magmaFistDamage(), 2 * (45 + 10), 'Magma Fists: twice the Vulcanite sword plus ten');
+  g.updateScorchingEvolution(21);
+  assert.equal(g.transformActive(), false, 'the Beast fades after its duration');
+  assert.equal(g.equipment.sword, sword, 'the sword is back in its slot');
+});
+
+test('Magma Fists swing without wearing down, and a save during the Beast keeps the sword', () => {
+  const { game: g, step } = freshRun('stage19');
+  g.equipment.sword = g.makeTool('vulcanite', 'sword');
+  const sword = g.equipment.sword, before = sword.durability;
+  g.state.magmaWardenDefeated = true; g.state.transformMeter = 100;
+  g.selectTool('sword');
+  g.activateScorchingEvolution();
+  g.state.cooldown = 0; g.swing();
+  assert.ok(g.state.cooldown > 0, 'the fists swing');
+  assert.equal(sword.durability, before, 'fists never wear down');
+  const saved = JSON.parse(g.createSaveText());
+  assert.equal(g.transformActive(), false, 'saving ends the Beast first');
+  assert.equal(g.equipment.sword, sword, 'the sword is never lost from the save');
+  assert.ok(saved.state, 'the save was written');
+  step(1);
+});
+
+test('a Magma Serpent is hurt only by Magma Fists', () => {
+  const { game: g } = freshRun('stage19');
+  g.equipment.sword = g.makeTool('vulcanite', 'sword');
+  const serpent = g.level.serpents[0];
+  g.player.x = serpent.x - 40; g.player.y = serpent.y;
+  g.selectTool('sword');
+  aimAt(g, serpent);
+  g.state.cooldown = 0; g.swing();
+  assert.equal(serpent.hp, undefined, 'a sword does not touch it');
+  g.state.magmaWardenDefeated = true; g.state.transformMeter = 100;
+  g.activateScorchingEvolution();
+  g.player.x = serpent.x - 40; g.player.y = serpent.y;
+  aimAt(g, serpent);
+  g.state.cooldown = 0; g.swing();
+  assert.equal(serpent.hp, g.BALANCE.serpentHp - 110, 'a fist hit does 110');
+});
+
+test('ignition burns ten percent of maximum health a second, for its whole duration', () => {
+  const { game: g, boss, step } = magmaArena();
+  g.state.invuln = 1e9;
+  g.igniteEnemy(boss, 4);
+  step(22, 50); // one second
+  assert.equal(boss.hp, 5250 - 525);
+  step(60, 50); // to four seconds, when the fire goes out
+  assert.equal(boss.hp, 5250 - 4 * 525, 'four ticks, no more');
+  assert.equal(boss.ignite, null);
+});
+
+test('fire-based enemies carry ignition without burning', () => {
+  const { game: g, step } = freshRun('stage19');
+  const serpent = g.level.serpents[0];
+  g.igniteEnemy(serpent, 3);
+  assert.ok(serpent.ignite, 'the Serpent carries the fire');
+  step(80, 50);
+  assert.equal(serpent.hp, undefined, 'but the fire cannot burn it');
+  assert.equal(g.isFireEnemy(serpent), true);
+});
+
+test('a Magma Golem wakes when set alight, and holds its step limit until the fire is out', () => {
+  const { game: g, step } = freshRun('stage15');
+  const golem = g.makeGolem(g.player.x + 300, g.player.y, false, undefined, false, false, true);
+  g.golems.push(golem);
+  golem.disabled = 10;
+  g.igniteEnemy(golem, 5);
+  assert.equal(golem.disabled, 0, 'set alight while deactivated, it wakes');
+  golem.moved = golem.moveLimit; // it has just taken its thirtieth step
+  step(2);
+  assert.equal(golem.disabled, 0, 'it does not deactivate while burning');
+  assert.equal(golem.igniteHold, true);
+  step(120, 50);
+  assert.equal(golem.ignite, null);
+  assert.ok(golem.disabled > 0, 'it deactivates once the fire is out');
+  assert.equal(golem.igniteHold, false);
+});
