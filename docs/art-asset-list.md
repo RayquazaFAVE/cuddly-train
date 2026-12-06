@@ -67,23 +67,20 @@ Materials and names: `TOOL_MATERIALS` (~l.173). Weapon classes: `WEAPON_CLASSES`
 
 ## 4. Ores and terrain
 
-Ores are built from two parts, so the artist makes fewer textures.
+Ores are built from two parts.
 
 **Base stone texture.** One grey stone texture is the body of every ore block.
-Each ore tints it with its own colour, using the colour already defined in
-`TILES[t].base`. Rock shading (`drawRock`, ~l.7564) stays in code.
+Each ore tints it with its own colour, from `TILES[t].base`. Rock shading
+(`drawRock`, ~l.7564) stays in code.
 
-**Ore texture.** Each ore has one texture. It is placed randomly inside the
-ore block, as ore shapes are placed now, using the same per-tile hash so
-placement is stable. The same ore texture is also:
-
-- the **dropped item** texture (see section 5), and
-- the **inventory icon** for that ore (see section 6).
+**Ore item texture.** Each ore's item texture (section 5) is also the texture
+that spawns randomly inside that ore's block, placed with the per-tile hash
+as the ore shapes are now. So one texture per ore covers the block, the drop,
+and the inventory icon.
 
 | Asset | Count | Current code |
 | --- | --- | --- |
 | Base stone texture (tinted per ore) | 1 (plus 1–2 variants, to avoid repetition) | `drawRock` (~l.7564) |
-| Ore textures | one per ore: Coal, Copper, Iron, Gold, Silver, Bauxite, Cobalt, Quartz, Iridium, Titanium, Mercury, Ruby, Sapphire, Darkstone, Black Amethyst, Amethyst, Diamond, Basalt, Obsidian, Bone, Nickel, Mossy Stone, Stalagmite material | `drawRock` (ore shapes) |
 | Floor, with variants | 2–3 | `drawFloor` (~l.7445) |
 | Wet floor | 1 | `drawWetFloor` (~l.7495) |
 | Wall | 1–2 | `drawWall` (~l.7550) |
@@ -94,21 +91,26 @@ placement is stable. The same ore texture is also:
 | Vault door | 1 | `drawVaultDoor` (~l.7401) |
 | Decor | several | `drawDecor` (~l.8011) |
 
-Tiles are picked by the per-tile hash, so variants do not repeat visibly.
+Ore item textures are listed in section 5. Tiles are picked by the per-tile
+hash, so variants do not repeat visibly.
 
-## 5. Item textures and drops
+## 5. Item textures
 
-**Every item has a universal texture.** The item's texture is what the player
-sees on the ground, in flight, and in the inventory. Ore items use their ore
-texture from section 4. This covers the ore textures, the coins, ingots,
-polished gems, the Axolotl, and the other non-tool items.
+**Each item gets one texture.** That texture is used in three places:
+
+1. the **inventory icon** for the item,
+2. the **drop icon** on the ground and in flight, and
+3. for ores, the **spawn texture** placed inside the ore block (section 4).
 
 | Asset | Count | Current code |
 | --- | --- | --- |
-| Item textures (ores and everything else) | one per item, about 46 definitions | `drawPickups` (~l.9471) draws a coloured shape using `ITEMS[item].color` |
+| Item textures (one per item, including ores) | about 46 item definitions | `drawPickups` (~l.9471) draws a coloured shape from `ITEMS[item].color`. The inventory uses `paintSlot` (~l.2334). |
 
-Tools are not in this group. Their textures are the weapon and pickaxe
-sprites in section 3.
+Ore textures are included in this count. Ores appear in the inventory and as
+drops, and they spawn inside their blocks.
+
+Tools are not in this group. Their textures are the weapon and pickaxe sprites
+in section 3.
 
 ## 6. Stations and UI icons
 
@@ -117,12 +119,11 @@ sprites in section 3.
 | Crafting and trade stations (Forge, trader, and others) | several | `drawStations` (~l.7840) |
 | Golem shrine | 1 | `drawGolemShrine` (~l.8171) |
 | Warden pedestal | 1 | `drawWardenPedestal` (~l.8193) |
-| Inventory icon, per item | one per item; ores use their ore texture | `paintSlot` (~l.2334) |
+| Inventory icon, per item | one per item (the item texture, section 5) | `paintSlot` (~l.2334) |
 | Inventory tool icons (pickaxe and per-class sword) | 3 classes + pickaxe | `toolIconMarkup` (~l.2334) |
 | Home title logo and screenshot | 2 | **Already premade**: `assets/logo.png`, `assets/screenshot.png` |
 
-The inventory `.gem` colour dot is replaced by the item's texture, so it can be
-removed once textures are in place.
+The inventory `.gem` colour dot is replaced by the item's texture once textures are in place.
 
 ## 7. Stays procedural
 
@@ -171,20 +172,16 @@ Not part of the art pass:
 6. **Animation.** Name frames `<asset>_<state>_<n>`, for example
    `slime_walk_0`…`slime_walk_3`. Pick the frame from `state.time` and the entity's state.
 
-### Ores
+### Ores and items
 
 - Load the base stone texture once. For each ore, draw it, then tint it with the
-  ore's `TILES[t].base` colour (for example `source-atop` fill at partial alpha).
-- Draw the ore's texture at a position from the tile hash, as the ore shapes are
-  placed now.
-- Use the same ore texture for the drop in `drawPickups` and for the inventory icon.
-
-### Item textures and inventory
-
-- In `paintSlot`, replace the `.gem` dot and the SVG markup with the item's
-  texture (`<img>` or CSS `background-image` from the atlas). The
-  `.slot-tool-icon` CSS already sizes and centres its child.
+  ore's `TILES[t].base` colour (for example a `source-atop` fill at partial alpha).
+- Draw the ore's item texture inside its block, at a position from the tile
+  hash, as the ore shapes are placed now.
 - In `drawPickups`, draw the item's texture instead of the coloured shape.
+- In `paintSlot`, draw the same texture as the inventory icon. Replace the `.gem`
+  dot and the SVG markup with an `<img>` or CSS `background-image` from the atlas.
+  The `.slot-tool-icon` CSS already sizes and centres its child.
 
 ### Weapons
 
@@ -195,8 +192,8 @@ Not part of the art pass:
 ## Suggested order
 
 1. Atlas loader and fallback helper. No visible change.
-2. Stone base texture and tinting, with a few ores (this tests the ore
-   pipeline and the drop/icon reuse together).
+2. Stone base texture, tinting, and a few ore item textures (this tests the ore
+   pipeline, with the same texture for block, drop and icon).
 3. Player and the slime family.
 4. Held weapons and tool icons.
 5. Remaining ores and item textures.
@@ -209,4 +206,6 @@ Not part of the art pass:
 - Use PNG with transparency, and keep one palette across the set.
 - The stone base texture should be neutral grey, so the per-ore tint reads
   correctly.
+- Each item needs exactly one texture. It must read well at inventory size
+  and at drop size, since both use it.
 - Deliver each atlas with its JSON, and keep the names exactly as listed.
