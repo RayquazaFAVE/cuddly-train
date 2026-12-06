@@ -5294,6 +5294,7 @@
     poolRadius: 62, poolDps: 25, poolTime: [2, 3],
     evolveCharge: 2, evolveSpeed: 430, evolveLength: 400, evolveDamage: 50,
     arenaReach: 21,
+    rematchCost: 10, // Magma from the pack to fight the Warden again
   };
 
   function makeMagmaWarden(x, y) {
@@ -5321,12 +5322,20 @@
       showToast('Walk closer to the pedestal.');
       return false;
     }
-    if (state.magmaWardenDefeated) { showToast('The Warden of Magma has already fallen.'); return true; }
     if (magmaWarden) return false; // a click through the active boss still swings
+    if (state.magmaWardenDefeated) {
+      // A rematch: the Warden rises again for Magma from the pack. It drops no second Boss Key.
+      const cost = MAGMA_TUNING.rematchCost, carried = countItem('magma');
+      if (carried < cost) {
+        showToast(`A rematch costs ${cost} Magma. You carry ${carried}.`);
+        return true;
+      }
+      removeItem('magma', cost);
+    }
     magmaWarden = makeMagmaWarden(level.pedestal.x, level.pedestal.y);
     clearMagmaFx();
     syncWardenUI();
-    showToast('The Warden of Magma stirs!');
+    showToast(state.magmaWardenDefeated ? 'The Warden of Magma rises again!' : 'The Warden of Magma stirs!');
     burst(magmaWarden.x, magmaWarden.y, 20, ['#ffb070', '#ff5a1f', '#fff0c8'], 110, 0.8, 0.1);
     Sound.rockBreak();
     return true;
@@ -5358,12 +5367,14 @@
   }
 
   function defeatMagmaWarden(boss) {
+    const rematch = state.magmaWardenDefeated;
     boss.dead = true;
     state.magmaWardenDefeated = true;
     magmaWarden = null;
     clearMagmaFx();
     burst(boss.x, boss.y, 40, ['#ffb070', '#ff5a1f', '#fff0c8'], 200, 1, 0.12);
-    const spot = spawnBossKey();
+    // Only the first victory places the Boss Key; a rematch drops nothing new.
+    const spot = rematch ? null : spawnBossKey();
     syncWardenUI();
     showToast(spot ? "The Warden of Magma falls! A Boss Key has appeared on Warden's Approach." : 'The Warden of Magma falls!');
     Sound.forge();
@@ -8082,6 +8093,7 @@
       ctx.textAlign = 'center'; ctx.font = '800 11px ui-rounded, system-ui, sans-serif';
       ctx.fillStyle = '#f0defc'; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
       ctx.fillText(claimed ? 'Core claimed' : 'F / tap · awaken the Warden', x, y - 49);
+      if (claimed && center) ctx.fillText(`F / tap · rematch: ${MAGMA_TUNING.rematchCost} Magma`, x, y - 63);
     }
     ctx.restore();
   }

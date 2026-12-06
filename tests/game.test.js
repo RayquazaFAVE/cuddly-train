@@ -9056,8 +9056,36 @@ test('defeating the Warden of Magma drops one Boss Key on Warden\'s Approach and
   assert.equal(g.state.magmaWardenDefeated, true);
   const keys = g.levels.stage19.pickups.filter((p) => p.item === 'bossKey');
   assert.equal(keys.length, 1, 'the Boss Key lies on Warden\'s Approach');
-  assert.equal(g.useMagmaPedestal(), true, 'the pedestal answers, but the fight is not replayed');
-  assert.equal(g.magmaWarden, null);
+  assert.equal(g.useMagmaPedestal(), true, 'the pedestal answers, but a replay needs Magma');
+  assert.equal(g.magmaWarden, null, 'no Magma, no fight');
+});
+
+test('a rematch costs 10 Magma, takes it from the pack, and drops no second Boss Key', () => {
+  const { game: g, boss } = magmaArena();
+  g.damageMagmaWarden(boss, 5250);
+  g.addItem('magma', 9);
+  assert.equal(g.useMagmaPedestal(), true);
+  assert.equal(g.magmaWarden, null, 'nine Magma is one short');
+  assert.equal(g.countItem('magma'), 9, 'nothing is taken when short');
+  g.addItem('magma', 1);
+  assert.equal(g.useMagmaPedestal(), true);
+  assert.ok(g.magmaWarden && !g.magmaWarden.dead, 'the Warden rises again');
+  assert.equal(g.countItem('magma'), 0, 'ten Magma spent');
+  const rematch = g.magmaWarden;
+  g.damageMagmaWarden(rematch, 5250);
+  assert.equal(g.magmaWarden, null, 'the rematch can be won');
+  const keys = g.levels.stage19.pickups.filter((p) => p.item === 'bossKey');
+  assert.equal(keys.length, 1, 'still just the one Boss Key');
+});
+
+test('the pedestal says what a rematch costs once the Warden has fallen', () => {
+  const { game: g, boss } = magmaArena();
+  g.damageMagmaWarden(boss, 5250);
+  g.magmaWarden = null;
+  canvasTexts.length = 0;
+  g.drawWardenPedestal(0, 0);
+  assert.ok(canvasTexts.includes('Core claimed'));
+  assert.ok(canvasTexts.includes('F / tap · rematch: 10 Magma'));
 });
 
 test('the Boss Key opens the Center door, and the Treasury stays shut until then', () => {
