@@ -24,9 +24,12 @@ class ClassList {
 
 const noop = () => {};
 const gradient = { addColorStop: noop };
+// Every canvas text draw is recorded, so a test can read the prompts the player would see.
+const canvasTexts = [];
 const context = new Proxy({
   createLinearGradient: () => gradient,
   createRadialGradient: () => gradient,
+  fillText: (text) => { canvasTexts.push(String(text)); },
 }, { get: (target, key) => key in target ? target[key] : noop });
 
 class Element {
@@ -9290,4 +9293,25 @@ test('a Magma Serpent that keeps turning still saves and loads', () => {
   for (let k = 0; k < 40; k++) { serpent.angle += 3; step(1, 50); }
   assert.ok(Math.abs(serpent.angle) <= Math.PI + 1e-9, 'a long turn stays wrapped');
   assert.doesNotThrow(() => g.loadSaveText(g.createSaveText()));
+});
+
+test('Stage 20 pedestal: "Core claimed" only after the Warden of Magma falls, and the boss still appears', () => {
+  const run = createGame({ autoStart: false, legacyTools: false }), g = run.game;
+  g.start(); g.enterLevel('stage20'); suppressNewEnemySpawns(g.level); g.state.transitionLock = 999;
+  // A save from the Stage 10 fight: the Warden of Darkness is defeated, not the Warden of Magma.
+  g.state.wardenDefeated = true;
+  g.state.magmaWardenDefeated = false;
+  const p = g.level.pedestal;
+  g.player.x = p.x - 60; g.player.y = p.y;
+  canvasTexts.length = 0;
+  g.drawWardenPedestal(0, 0);
+  assert.ok(!canvasTexts.includes('Core claimed'), 'the Center is not claimed before the boss falls');
+  assert.ok(canvasTexts.includes('F / tap · awaken the Warden'), 'the prompt offers the fight');
+  assert.equal(g.useMagmaPedestal(), true);
+  assert.ok(g.magmaWarden && !g.magmaWarden.dead, 'the Warden of Magma appears at the pedestal');
+  g.state.magmaWardenDefeated = true;
+  g.magmaWarden = null;
+  canvasTexts.length = 0;
+  g.drawWardenPedestal(0, 0);
+  assert.ok(canvasTexts.includes('Core claimed'), 'after the Warden of Magma falls, the Center is claimed');
 });

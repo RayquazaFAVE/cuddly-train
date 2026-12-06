@@ -7863,15 +7863,19 @@
     ctx.fillStyle = '#25202e'; ctx.fillRect(x - 19, y - 12, 38, 19);
     ctx.fillStyle = '#675274'; ctx.beginPath(); ctx.ellipse(x, y - 12, 22, 9, 0, 0, TAU); ctx.fill();
     ctx.strokeStyle = '#c0a0d4'; ctx.lineWidth = 1.5; ctx.stroke();
-    const glow = state.wardenDefeated ? '#78647f' : '#d1a0ff';
+    // Stage 10 and Stage 20 share this pedestal: each reads its own boss's flag.
+    const center = level.id === 'stage20';
+    const claimed = center ? state.magmaWardenDefeated : state.wardenDefeated;
+    const bossHere = center ? magmaWarden : warden;
+    const glow = claimed ? '#78647f' : '#d1a0ff';
     ctx.shadowColor = glow; ctx.shadowBlur = 16; ctx.fillStyle = glow;
     ctx.beginPath(); ctx.moveTo(x, y - 34); ctx.lineTo(x + 9, y - 22);
     ctx.lineTo(x, y - 13); ctx.lineTo(x - 9, y - 22); ctx.closePath(); ctx.fill();
     ctx.shadowBlur = 0;
-    if (!warden && Math.hypot(player.x - level.pedestal.x, player.y - level.pedestal.y) <= 4 * TS) {
+    if (!bossHere && Math.hypot(player.x - level.pedestal.x, player.y - level.pedestal.y) <= 4 * TS) {
       ctx.textAlign = 'center'; ctx.font = '800 11px ui-rounded, system-ui, sans-serif';
       ctx.fillStyle = '#f0defc'; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
-      ctx.fillText(state.wardenDefeated ? 'Core claimed' : 'F / tap · awaken the Warden', x, y - 49);
+      ctx.fillText(claimed ? 'Core claimed' : 'F / tap · awaken the Warden', x, y - 49);
     }
     ctx.restore();
   }
@@ -8871,6 +8875,8 @@
       : level.id === 'stage15' ? 'rgba(30, 6, 5, 0.8)'
       : level.id === 'stage16' ? 'rgba(24, 6, 3, 0.84)'
       : level.id === 'stage19' ? 'rgba(10, 6, 6, 0.25)'
+      : level.id === 'stage20' ? 'rgba(12, 6, 6, 0.3)'
+      : level.id === 'stage21' ? 'rgba(8, 6, 4, 0.35)'
       : level.id === 'stage18' ? 'rgba(48, 16, 10, 0.7)'
       : level.id === 'stage17' ? 'rgba(38, 16, 8, 0.82)'
       : level.id === 'stage6' ? 'rgba(3, 12, 10, 0.7)'
@@ -8881,6 +8887,7 @@
     lctx.globalCompositeOperation = 'destination-out';
     punch(player.x + ox, player.y + oy, level.id === 'stage9' ? 245 : 320, 0.95);
     if (level.pedestal) punch(level.pedestal.x + ox, level.pedestal.y + oy, 210, 0.5);
+    if (magmaWarden && !magmaWarden.dead && level.id === 'stage20') punch(magmaWarden.x + ox, magmaWarden.y + oy, 300, 0.85);
     if (level.golemShrine) punch(level.golemShrine.x + ox, level.golemShrine.y + oy, 180, 0.48);
     for (const d of level.decor) {
       if (d.kind === 'lantern') punch(d.x + ox, d.y - 7 + oy, 165, 0.72);
@@ -11889,6 +11896,7 @@
     VULCANITE, VAULT_DOOR, MAGMA_ROCK, KEY_ROCK,
     MAGMA_ATTACKS, MAGMA_TUNING, MAGMA_HP, updateMagmaWarden, damageMagmaWarden, useMagmaPedestal,
     magmaWardenActive, spawnBossKey, buildStage20, updateVaultDoor, updateTransition, clearMagmaFx, useTool, inflictEnemyPoison,
+    drawWardenPedestal,
     activateScorchingEvolution, endScorchingEvolution, addTransformCharge, igniteEnemy, rollIgnite, updateIgnitions,
     magmaFistSwing, magmaFistDamage, damageSerpent, serpentFistSweep, transformActive, updateScorchingEvolution,
     isFireEnemy, syncTransformUI, drawBeastAura,
