@@ -1,14 +1,20 @@
 # Art asset list and migration plan
 
-Almost everything in the game world is currently drawn in code with canvas
-calls (`fillRect`, `arc`, `moveTo`/`lineTo`, gradients) in `js/game.js`. The
-only premade graphics are the two title-screen images in `assets/`. This
-document lists every asset that should eventually become artwork, and how to
-switch each one from code-drawn to premade without breaking the game.
+The game is drawn in code with canvas calls (`fillRect`, `arc`, `moveTo`/`lineTo`,
+gradients) in `js/game.js`. The only premade graphics today are the two
+title-screen images in `assets/`.
+
+This brief lists what the artist will draw, and how each asset moves from code
+to a premade texture without breaking the game.
+
+**Decided scope:**
+
+- Particles, UI, lighting and the vignette stay procedural.
+- Artwork covers: the player, enemies and creatures, weapons, terrain and ores,
+  and item textures (drops and inventory icons).
 
 Base unit: one tile is `TS = 32` px. Collision radii stay in code
-(`BALANCE.*Radius`), so art should be sized against those radii, not the other
-way round.
+(`BALANCE.*Radius`), so art is sized against those radii.
 
 ## 1. Player
 
@@ -17,12 +23,8 @@ way round.
 | Player body, 4 facing directions, idle and walk frames | `drawPlayer` (~l.9032) | Head, face dots, body, feet, facing offset. |
 | Empty-hands pose | `drawPlayer` | Shown when no tool is equipped. |
 | Transform fists | `drawFistSwing` (~l.6138) | Alternate attack while transformed. |
-| Pickaxe swing arc | `drawSwing` (~l.9167) | Brown/orange wedge. |
 
 ## 2. Enemies and creatures
-
-Each enemy has its own draw function, and each also has variants that share
-it. The variant list is taken from the `make*` functions and the matchup table.
 
 | Family | Variants | Draw function |
 | --- | --- | --- |
@@ -36,56 +38,77 @@ it. The variant list is taken from the `make*` functions and the matchup table.
 | Skeleton | Skeleton, Infected Skeleton | `drawInfectedSkeletons` (~l.8383) |
 | Magma Serpent | Magma Serpent | `drawSerpents` (~l.8568) |
 | Warden | Warden of Darkness, Warden of Magma | `drawWarden` (~l.8221), `drawMagmaWarden` (~l.5702) |
-| Magma Beast | Magma Beast body and aura | `drawMagmaBeastBody` (~l.6106), `drawBeastAura` (~l.6095) |
+| Magma Beast | Magma Beast body | `drawMagmaBeastBody` (~l.6106) |
 | Axolotl (trader creature) | Axolotl | Drawn with the trade station. |
 
-Projectiles and hazards that need art too:
+Projectiles that need art:
 
 - Bone projectile: `drawBoneProjectiles` (~l.8438)
 - Dynamite (thrown by Prospectors): `drawDynamites` (~l.9355)
-- Magma telegraphs and attack effects: `drawMagmaTelegraph` (~l.5730), `drawMagmaFx` (~l.5784), `drawWardenEffects` (~l.8254)
+
+Telegraphs and attack effects (`drawMagmaTelegraph`, `drawMagmaFx`,
+`drawWardenEffects`, `drawBeastAura`) can stay procedural, like other effects.
 
 ## 3. Weapons and tools
 
-Held weapons are drawn in `drawPlayer` and differ by class and material.
+Held weapons are drawn in `drawPlayer`. The sprite is picked by class and material.
 
 | Asset | Count | Current code |
 | --- | --- | --- |
-| Slashing blade, per material (Stone, Copper, Iron, Silver, Titanium, Bone dagger, Vulcanite) | 7 | `drawPlayer` sword branch: a coloured line with a crossguard. |
-| Smashing hammer, per material | 6 (Bone Mace included) | `drawPlayer` smashing branch: a shaft and a coloured box head. |
-| Piercing spear, per material | 6 (Bone Stiletto included) | `drawPlayer` piercing branch: a shaft and a point. |
-| Pickaxe, per material (Stone, Copper, Iron, Silver, Titanium, Obsidian, Vulcanite) | 7 | `drawPlayer` pickaxe branch. |
-| Swing effects: smashing area, piercing thrust, slashing arc | 3 | `drawSmashOrThrust` (~l.9148), `drawSwing` (~l.9167). These can stay as code effects or become short animations. |
+| Slashing blade, per material | 7 (Stone, Copper, Iron, Silver, Titanium, Bone dagger, Vulcanite) | `drawPlayer` sword branch |
+| Smashing hammer, per material | 6 (Bone Mace included) | `drawPlayer` smashing branch |
+| Piercing spear, per material | 6 (Bone Stiletto included) | `drawPlayer` piercing branch |
+| Pickaxe, per material | 7 (Stone, Copper, Iron, Silver, Titanium, Obsidian, Vulcanite) | `drawPlayer` pickaxe branch |
 
-The weapon materials and names are in `TOOL_MATERIALS` (~l.173). The class
-table is `WEAPON_CLASSES` (~l.195).
+The swing effects (`drawSmashOrThrust`, `drawSwing`) are feedback effects, so
+they stay procedural.
 
-## 4. Ore, rock and terrain
+Materials and names: `TOOL_MATERIALS` (~l.173). Weapon classes: `WEAPON_CLASSES` (~l.195).
+
+## 4. Ores and terrain
+
+Ores are built from two parts, so the artist makes fewer textures.
+
+**Base stone texture.** One grey stone texture is the body of every ore block.
+Each ore tints it with its own colour, using the colour already defined in
+`TILES[t].base`. Rock shading (`drawRock`, ~l.7564) stays in code.
+
+**Ore texture.** Each ore has one texture. It is placed randomly inside the
+ore block, as ore shapes are placed now, using the same per-tile hash so
+placement is stable. The same ore texture is also:
+
+- the **dropped item** texture (see section 5), and
+- the **inventory icon** for that ore (see section 6).
 
 | Asset | Count | Current code |
 | --- | --- | --- |
-| Ore and rock tiles (Stone, Coal, Copper, Iron, Gold, Silver, Bauxite, Cobalt, Quartz, Iridium, Titanium, Mercury, Ruby, Sapphire, Darkstone, Black Amethyst, Amethyst, Mossy Stone, Diamond, Basalt, Obsidian, Bone, Nickel) | about 23 | `drawRock` (~l.7564) draws a shaded body and cracks; the colour comes from `TILES[t].base`. |
-| Floor, with variants | 2-3 | `drawFloor` (~l.7445) |
+| Base stone texture (tinted per ore) | 1 (plus 1–2 variants, to avoid repetition) | `drawRock` (~l.7564) |
+| Ore textures | one per ore: Coal, Copper, Iron, Gold, Silver, Bauxite, Cobalt, Quartz, Iridium, Titanium, Mercury, Ruby, Sapphire, Darkstone, Black Amethyst, Amethyst, Diamond, Basalt, Obsidian, Bone, Nickel, Mossy Stone, Stalagmite material | `drawRock` (ore shapes) |
+| Floor, with variants | 2–3 | `drawFloor` (~l.7445) |
 | Wet floor | 1 | `drawWetFloor` (~l.7495) |
-| Wall | 1-2 | `drawWall` (~l.7550) |
-| Stalagmite | 1-2 | `drawStalagmite` (~l.7508) |
+| Wall | 1–2 | `drawWall` (~l.7550) |
+| Stalagmite | 1–2 | `drawStalagmite` (~l.7508) |
 | Magma pool | 1 (animated) | `drawMagmaPool` (~l.7434) |
 | Stairs down, stairs up | 2 | `drawStairs` (~l.7781) |
 | Elevator | 1 | `drawElevators` (~l.7807) |
 | Vault door | 1 | `drawVaultDoor` (~l.7401) |
 | Decor | several | `drawDecor` (~l.8011) |
 
-Tiles are picked by a per-tile hash, so variants will avoid visible repetition.
+Tiles are picked by the per-tile hash, so variants do not repeat visibly.
 
-## 5. Pickups, ores and coins
+## 5. Item textures and drops
+
+**Every item has a universal texture.** The item's texture is what the player
+sees on the ground, in flight, and in the inventory. Ore items use their ore
+texture from section 4. This covers the ore textures, the coins, ingots,
+polished gems, the Axolotl, and the other non-tool items.
 
 | Asset | Count | Current code |
 | --- | --- | --- |
-| Ground and flying pickups, one per item | about 46 item definitions | `drawPickups` (~l.9471) draws a coloured shape using `ITEMS[item].color`. |
-| Coins: Copper, Silver, Gold, Aluminum | 4 | Same function, `isCoin` items. |
-| Ingots: Liquid Iron, Aluminum | 2 | `isIngot` items. |
-| Polished gems | 7 | `isPolished` items. |
-| Creature: Axolotl | 1 | `isCreature` item. |
+| Item textures (ores and everything else) | one per item, about 46 definitions | `drawPickups` (~l.9471) draws a coloured shape using `ITEMS[item].color` |
+
+Tools are not in this group. Their textures are the weapon and pickaxe
+sprites in section 3.
 
 ## 6. Stations and UI icons
 
@@ -94,103 +117,96 @@ Tiles are picked by a per-tile hash, so variants will avoid visible repetition.
 | Crafting and trade stations (Forge, trader, and others) | several | `drawStations` (~l.7840) |
 | Golem shrine | 1 | `drawGolemShrine` (~l.8171) |
 | Warden pedestal | 1 | `drawWardenPedestal` (~l.8193) |
-| Inventory slot tool icons (pickaxe glyph, and sword icons per class) | 3 classes + pickaxe | `toolIconMarkup` and `paintSlot` (~l.2334). Sword icons are SVG strings. |
-| Inventory gem marks (a tinted dot per item) | all items | `.gem` element, coloured with `--gem` in `paintSlot`. |
-| Crosshair | 1 | `drawReticle` (~l.9551) |
-| Home title logo and screenshot | 2 | **Already premade**: `assets/logo.png`, `assets/screenshot.png`. |
+| Inventory icon, per item | one per item; ores use their ore texture | `paintSlot` (~l.2334) |
+| Inventory tool icons (pickaxe and per-class sword) | 3 classes + pickaxe | `toolIconMarkup` (~l.2334) |
+| Home title logo and screenshot | 2 | **Already premade**: `assets/logo.png`, `assets/screenshot.png` |
 
-## 7. Effects that can stay in code
+The inventory `.gem` colour dot is replaced by the item's texture, so it can be
+removed once textures are in place.
 
-These are feedback effects, not art. They can stay procedural unless the
-artist wants animated versions:
+## 7. Stays procedural
+
+Not part of the art pass:
 
 - Particles (`drawParticles`), floating damage text (`drawFloaters`)
 - Darkness, glow and light (`drawDarkness`, `drawGlow`), vignette (`drawVignette`)
 - Poison overlay (`drawPoisonEffects`), melter bursts (`drawMelterBursts`)
+- UI panels, the crosshair (`drawReticle`), and swing effects (`drawSwing`, `drawSmashOrThrust`)
 
 ## How to move from code to premade art
 
-### Recommended approach: one sprite atlas, with code fallback
+### One sprite atlas, with code fallback
 
-1. **Use a sprite atlas.** The artist delivers one or more PNG sheets, and a
-   JSON file maps each name to a rectangle and a pivot:
+1. **One atlas.** The artist delivers PNG sheets and a JSON file that maps each
+   name to a rectangle and a pivot:
 
    ```json
    { "slime_walk_0": { "x": 0, "y": 0, "w": 32, "h": 32, "pivotX": 16, "pivotY": 28 } }
    ```
 
-   One image load is cheaper than dozens, and a single file is easier to
-   version than many.
+2. **Loader and helper** in `js/game.js`. It loads the atlas once, and exposes
+   `drawSprite(name, x, y, options)`, which returns `false` if the atlas is not
+   ready. It must also tolerate a missing `Image` constructor, because the test
+   harness runs game code in a stripped-down environment.
 
-2. **Add a small loader and a draw helper** in `js/game.js`, next to the
-   canvas setup. It should:
-   - load the atlas and its JSON once,
-   - expose `drawSprite(name, x, y, options)` that returns `false` when the
-     atlas is not loaded yet,
-   - guard against a missing `Image` constructor, because the test harness
-     runs game code in a stripped-down environment.
-
-3. **Replace one draw function at a time, with the fallback kept.** For
-   example:
+3. **Replace one draw function at a time, keeping the fallback.**
 
    ```js
    function drawSlime(s, ox, oy) {
      if (drawSprite(slimeFrame(s), s.x + ox, s.y + oy, { pivot: 'feet', flip: s.face < 0 })) return;
-     // ...existing shape-drawing code stays here until the art ships...
+     // ...existing shape-drawing code stays until the art ships...
    }
    ```
 
-   This is the same pattern as the title-screen artwork, which shows a
-   placeholder until the image file exists. The game stays playable while art
-   arrives, and each asset can be swapped on its own.
+   This matches how the title screen shows a placeholder until its image exists.
+   The game stays playable while art arrives, and each asset can ship on its own.
 
-4. **Keep the game logic in code.** Hit flashes, health bars, shadows and
-   hitboxes stay in code. For hit flashes, draw the sprite and then fill the
-   same shape with white using `globalCompositeOperation = 'source-atop'`, so
-   no extra frame is needed.
+4. **Game logic stays in code.** Hitboxes, health bars, shadows and hit flashes
+   stay in code. For a hit flash, draw the sprite, then fill the same shape with
+   white using `globalCompositeOperation = 'source-atop'`.
 
-5. **Set scaling for pixel art.** Use `ctx.imageSmoothingEnabled = false` for
-   sprites, and draw at an integer scale of the 32 px tile (for example 1x or
-   2x) so the pixels stay sharp.
+5. **Pixel-art scaling.** Use `ctx.imageSmoothingEnabled = false`, and draw at an
+   integer multiple of the 32 px tile.
 
-6. **Animation.** Name the frames `<asset>_<state>_<n>` (for example
-   `slime_walk_0`…`slime_walk_3`), and pick the frame from `state.time` and
-   the entity's state.
+6. **Animation.** Name frames `<asset>_<state>_<n>`, for example
+   `slime_walk_0`…`slime_walk_3`. Pick the frame from `state.time` and the entity's state.
 
-### Inventory icons
+### Ores
 
-- Replace the SVG and glyph markup in `toolIconMarkup` (~l.2334) with an
-  `<img>` or a CSS `background-image` taken from the icon sheet. The
+- Load the base stone texture once. For each ore, draw it, then tint it with the
+  ore's `TILES[t].base` colour (for example `source-atop` fill at partial alpha).
+- Draw the ore's texture at a position from the tile hash, as the ore shapes are
+  placed now.
+- Use the same ore texture for the drop in `drawPickups` and for the inventory icon.
+
+### Item textures and inventory
+
+- In `paintSlot`, replace the `.gem` dot and the SVG markup with the item's
+  texture (`<img>` or CSS `background-image` from the atlas). The
   `.slot-tool-icon` CSS already sizes and centres its child.
-- Decide whether the `.gem` tint stays. Full-colour art does not need it.
+- In `drawPickups`, draw the item's texture instead of the coloured shape.
 
-### Held weapons
+### Weapons
 
-- Give each material and class one sprite with its pivot at the handle. Then
-  `drawPlayer` can replace its three weapon branches with a single
-  `drawSprite` call that uses `player.aim`. The sprite is rotated with the
-  same angle the code uses now.
-
-### Tiles
-
-- Store each ore as a set of 2-3 variants in the atlas. `drawRock` (or its
-  replacement) picks one using the existing per-tile hash.
-- Walls and floors can use autotile sheets later, if the artist wants edges
-  that blend.
+- Give each material and class one sprite with its pivot at the handle.
+  `drawPlayer` replaces its three weapon branches with one `drawSprite` call,
+  rotated by `player.aim`, as it is now.
 
 ## Suggested order
 
-1. Add the atlas loader and fallback helper. No visible change.
-2. Player and the slime family, to prove the pipeline.
-3. Held weapons and inventory icons, since they are small and visible.
-4. Ore tiles and pickups.
-5. Other enemies, one family per pass.
-6. Stations, shrines, doors and decor.
+1. Atlas loader and fallback helper. No visible change.
+2. Stone base texture and tinting, with a few ores (this tests the ore
+   pipeline and the drop/icon reuse together).
+3. Player and the slime family.
+4. Held weapons and tool icons.
+5. Remaining ores and item textures.
+6. Other enemies, one family per pass.
+7. Stations, shrines, doors and decor.
 
 ## Notes for the artist
 
-- The game works on a 32 px tile grid. Give sizes in multiples of 32 px, or
-  tell us the scale you want.
-- PNG with transparency. Keep a consistent palette across the set.
-- Deliver the atlas and its JSON together, and keep names exactly as listed
-  above.
+- The game uses a 32 px tile grid. Give sizes as multiples of 32 px, or state the scale.
+- Use PNG with transparency, and keep one palette across the set.
+- The stone base texture should be neutral grey, so the per-ore tint reads
+  correctly.
+- Deliver each atlas with its JSON, and keep the names exactly as listed.
