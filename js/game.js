@@ -5269,10 +5269,13 @@
   // Times are in seconds and distances in pixels.
   const MAGMA_HP = Math.round(BALANCE.wardenHp * 1.5);
   const MAGMA_ATTACKS = { 1: ['breath', 'slash'], 2: ['incinerate', 'slash'], 3: ['downfall', 'evolve'] };
+  const MAGMA_ATTACK_NAMES = { breath: "DRAGON'S BREATH", slash: 'MAGMA SLASH', incinerate: 'INCINERATE',
+    downfall: 'MAGMA DOWNFALL', evolve: 'SCORCHING EVOLUTION' };
   const MAGMA_TUNING = {
     breathWarn: 0.9, breathShots: 3, breathGap: 0.3, breathSpeed: 240, breathDamage: 15,
     incinerateWarn: 1.8, incinerateSpeed: 110, incinerateDamage: 50, incinerateRadius: 14,
-    slashWarn: 0.8, slashTime: 0.35, slashArc: 1.2, slashDamage: { 1: 25, 2: 35 }, slashReach: { 1: 70, 2: 110 },
+    slashWarn: 1.0, slashTime: 0.35, slashArc: 1.2, slashDamage: { 1: 25, 2: 35 }, slashReach: { 1: 90, 2: 120 },
+    followSpeed: { 1: 60, 2: 85, 3: 110 }, followStop: 75,
     downfallSpeed: 170, downfallTime: 10, blobInterval: 0.6, blobFall: 0.9, blobRadius: 20, blobDamage: 50,
     poolRadius: 40, poolDps: 25, poolTime: [2, 3],
     evolveCharge: 5, evolveSpeed: 430, evolveLength: 400, evolveDamage: 50,
@@ -5282,7 +5285,8 @@
   function makeMagmaWarden(x, y) {
     return { ...freshEnemyPoison(), kind: 'magmaWarden', x, y, r: BALANCE.wardenRadius, hp: MAGMA_HP,
       maxHp: MAGMA_HP, dead: false, flash: 0, phase: 1, action: 'idle', timer: 2, angle: 0,
-      shotsLeft: 0, blobTimer: 0, dashAngle: 0, dashTravel: 0, hit: false, glow: 0 };
+      shotsLeft: 0, blobTimer: 0, dashAngle: 0, dashTravel: 0, hit: false, glow: 0,
+      attackAngle: 0, targetX: x, targetY: y, attackName: '' };
   }
 
   function magmaPhaseFor(hp) {
@@ -5366,16 +5370,17 @@
   }
 
   function startMagmaAttack(boss, kind) {
-    const T = MAGMA_TUNING;
+    const T = MAGMA_TUNING, dx = player.x - boss.x, dy = player.y - boss.y;
+    boss.attackName = MAGMA_ATTACK_NAMES[kind];
     if (kind === 'breath') { boss.action = 'breathWarn'; boss.timer = T.breathWarn; }
-    else if (kind === 'slash') { boss.action = 'slashWarn'; boss.timer = T.slashWarn; }
-    else if (kind === 'incinerate') { boss.action = 'incinerateWarn'; boss.timer = T.incinerateWarn; }
+    else if (kind === 'slash') { boss.action = 'slashWarn'; boss.timer = T.slashWarn; boss.attackAngle = Math.atan2(dy, dx); }
+    else if (kind === 'incinerate') { boss.action = 'incinerateWarn'; boss.timer = T.incinerateWarn; boss.targetX = player.x; boss.targetY = player.y; }
     else if (kind === 'downfall') { boss.action = 'downfallMove'; boss.timer = 0; }
-    else { boss.action = 'evolveCharge'; boss.timer = T.evolveCharge; boss.glow = 1; }
+    else { boss.action = 'evolveCharge'; boss.timer = T.evolveCharge; boss.glow = 1; boss.attackAngle = Math.atan2(dy, dx); }
   }
 
-  function fireMagmaShot(boss, speed, damage, radius) {
-    const dx = player.x - boss.x, dy = player.y - boss.y, dist = Math.hypot(dx, dy) || 1;
+  function fireMagmaShot(boss, speed, damage, radius, tx = player.x, ty = player.y) {
+    const dx = tx - boss.x, dy = ty - boss.y, dist = Math.hypot(dx, dy) || 1;
     magmaFx.shots.push({ x: boss.x, y: boss.y, vx: dx / dist * speed, vy: dy / dist * speed,
       damage, r: radius, life: 4 });
     Sound.throwDynamite();
@@ -5385,7 +5390,7 @@
   function magmaSlash(boss) {
     const T = MAGMA_TUNING, reach = T.slashReach[boss.phase] + BALANCE.playerRadius;
     const dx = player.x - boss.x, dy = player.y - boss.y, dist = Math.hypot(dx, dy);
-    let diff = Math.abs(Math.atan2(dy, dx) - boss.angle);
+    let diff = Math.abs(Math.atan2(dy, dx) - boss.attackAngle);
     if (diff > Math.PI) diff = TAU - diff;
     if (dist <= reach && diff <= T.slashArc) hurtPlayer(T.slashDamage[boss.phase], Math.atan2(dy, dx));
     shake(1); Sound.rockBreak();
@@ -5431,6 +5436,18 @@
     fx.shots = fx.shots.filter((s) => s.life > 0);
   }
 
+  // Between attacks the Warden drifts after the player and stops at a set distance.
+  function followPlayer(boss, dt) {
+    const T = MAGMA_TUNING, dx = player.x - boss.x, dy = player.y - boss.y, dist = Math.hypot(dx, dy) || 1;
+    boss.angle = Math.atan2(dy, dx);
+    if (dist <= T.followStop) return;
+    const step = Math.min(T.followSpeed[boss.phase] * dt, dist - T.followStop);
+    const nx = boss.x + dx / dist * step, ny = boss.y + dy / dist * step;
+    if (collidesAt(nx, ny, boss.r)) return;
+    if (Math.hypot(nx - level.pedestal.x, ny - level.pedestal.y) > T.arenaReach * TS) return;
+    boss.x = nx; boss.y = ny;
+  }
+
   function updateMagmaWarden(dt) {
     if (!level || level.id !== 'stage20' || state.mode !== 'playing') return;
     updateMagmaFx(dt);
@@ -5440,6 +5457,7 @@
     boss.flash = Math.max(0, boss.flash - dt);
     const dx = player.x - boss.x, dy = player.y - boss.y;
     if (boss.action === 'idle' || boss.action === 'recover') {
+      followPlayer(boss, dt);
       boss.timer -= dt;
       if (boss.timer > 0) return;
       const list = MAGMA_ATTACKS[boss.phase];
@@ -5447,13 +5465,14 @@
       return;
     }
     if (boss.action === 'breathWarn' || boss.action === 'slashWarn' || boss.action === 'incinerateWarn' || boss.action === 'evolveCharge') {
-      boss.angle = Math.atan2(dy, dx); // a warning tracks the player until it is released
+      // Breath and incinerate track the player; slash and evolve keep the direction set at the start.
+      if (boss.action === 'breathWarn') boss.angle = Math.atan2(dy, dx);
       boss.timer -= dt;
       if (boss.timer > 0) return;
       if (boss.action === 'breathWarn') { boss.action = 'breath'; boss.shotsLeft = T.breathShots; boss.timer = 0; }
-      else if (boss.action === 'incinerateWarn') { fireMagmaShot(boss, T.incinerateSpeed, T.incinerateDamage, T.incinerateRadius); boss.action = 'recover'; boss.timer = 1.4; }
+      else if (boss.action === 'incinerateWarn') { fireMagmaShot(boss, T.incinerateSpeed, T.incinerateDamage, T.incinerateRadius, boss.targetX, boss.targetY); boss.action = 'recover'; boss.timer = 1.4; }
       else if (boss.action === 'slashWarn') { magmaSlash(boss); boss.action = 'slash'; boss.timer = T.slashTime; }
-      else { boss.action = 'evolveDash'; boss.dashAngle = boss.angle; boss.dashTravel = 0; boss.hit = false; }
+      else { boss.action = 'evolveDash'; boss.dashAngle = boss.attackAngle; boss.dashTravel = 0; boss.hit = false; }
       return;
     }
     if (boss.action === 'breath') {
@@ -5582,23 +5601,62 @@
     ctx.restore();
   }
 
+  // Each attack has its own shape, so the player can tell what is coming.
+  function drawMagmaTelegraph(boss, ox, oy) {
+    const T = MAGMA_TUNING, x = boss.x + ox, y = boss.y + oy, a = boss.action;
+    const pulse = 0.5 + 0.5 * Math.sin(state.time * 14);
+    ctx.save();
+    if (a === 'breathWarn') {
+      ctx.strokeStyle = pulse > 0.5 ? 'rgba(255, 150, 60, 0.95)' : 'rgba(255, 110, 40, 0.55)';
+      ctx.lineWidth = 3; ctx.setLineDash([10, 8]);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(boss.angle) * 170, y + Math.sin(boss.angle) * 170); ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (a === 'slashWarn' || a === 'slash') {
+      const reach = T.slashReach[boss.phase] + BALANCE.playerRadius;
+      const armed = a === 'slashWarn';
+      const from = boss.attackAngle - T.slashArc, to = boss.attackAngle + T.slashArc;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, reach, from, to); ctx.closePath();
+      ctx.fillStyle = armed ? `rgba(255, 40, 40, ${(0.2 + 0.14 * pulse).toFixed(3)})` : 'rgba(255, 220, 190, 0.3)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 60, 60, 0.9)'; ctx.lineWidth = 2; ctx.stroke();
+      if (!armed) {
+        // The blade sweeps across the wedge as it lands.
+        const edge = from + (to - from) * clamp(1 - boss.timer / T.slashTime, 0, 1);
+        ctx.strokeStyle = 'rgba(255, 245, 225, 0.95)'; ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.arc(x, y, reach, edge - 0.3, edge); ctx.stroke();
+      }
+    } else if (a === 'incinerateWarn') {
+      const tx = boss.targetX + ox, ty = boss.targetY + oy;
+      ctx.strokeStyle = 'rgba(200, 120, 255, 0.85)'; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = pulse > 0.5 ? 'rgba(220, 150, 255, 1)' : 'rgba(170, 90, 230, 0.7)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(tx, ty, T.incinerateRadius + 14, 0, TAU); ctx.stroke();
+    } else if (a === 'downfallMove' || a === 'downfall') {
+      const cx = level.pedestal.x + ox, cy = level.pedestal.y + oy;
+      ctx.strokeStyle = 'rgba(255, 220, 90, 0.8)'; ctx.lineWidth = 3; ctx.setLineDash([14, 10]);
+      ctx.beginPath(); ctx.arc(cx, cy, 90, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    } else if (a === 'evolveCharge') {
+      const k = clamp(1 - boss.timer / T.evolveCharge, 0, 1);
+      ctx.strokeStyle = 'rgba(255, 60, 40, 0.9)'; ctx.lineWidth = 3; ctx.setLineDash([12, 8]);
+      ctx.beginPath(); ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(boss.attackAngle) * T.evolveLength, y + Math.sin(boss.attackAngle) * T.evolveLength);
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(255, 150, 60, 0.9)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(x, y, boss.r + 10 + k * 26, 0, TAU); ctx.stroke();
+    }
+    if (boss.attackName && a !== 'idle' && a !== 'recover') {
+      ctx.textAlign = 'center'; ctx.font = '800 13px ui-rounded, system-ui, sans-serif';
+      ctx.fillStyle = '#ffe3c2'; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
+      ctx.fillText(boss.attackName, x, y - 80);
+    }
+    ctx.restore();
+  }
+
   function drawMagmaFx(ox, oy) {
     if (!level || level.id !== 'stage20') return;
     const boss = magmaWarden, T = MAGMA_TUNING;
     ctx.save();
-    if (boss && !boss.dead && boss.action.endsWith('Warn')) {
-      const flash = Math.sin(state.time * 19) > 0;
-      ctx.strokeStyle = flash ? 'rgba(255, 80, 60, 0.95)' : 'rgba(255, 140, 90, 0.6)';
-      ctx.lineWidth = 3; ctx.setLineDash([10, 8]);
-      ctx.beginPath(); ctx.moveTo(boss.x + ox, boss.y + oy);
-      ctx.lineTo(boss.x + ox + Math.cos(boss.angle) * 160, boss.y + oy + Math.sin(boss.angle) * 160);
-      ctx.stroke(); ctx.setLineDash([]);
-    }
-    if (boss && !boss.dead && boss.action === 'evolveCharge') {
-      const k = clamp(1 - boss.timer / T.evolveCharge, 0, 1);
-      ctx.strokeStyle = 'rgba(255, 150, 60, 0.9)'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(boss.x + ox, boss.y + oy, boss.r + 10 + k * 26, 0, TAU); ctx.stroke();
-    }
+    if (boss && !boss.dead) drawMagmaTelegraph(boss, ox, oy);
     for (const p of magmaFx.pools) {
       ctx.fillStyle = `rgba(255, 90, 30, ${(0.45 + 0.15 * Math.sin(state.time * 8 + p.x)).toFixed(3)})`;
       ctx.beginPath(); ctx.ellipse(p.x + ox, p.y + oy, T.poolRadius, T.poolRadius * 0.7, 0, 0, TAU); ctx.fill();
@@ -11896,7 +11954,8 @@
     VULCANITE, VAULT_DOOR, MAGMA_ROCK, KEY_ROCK,
     MAGMA_ATTACKS, MAGMA_TUNING, MAGMA_HP, updateMagmaWarden, damageMagmaWarden, useMagmaPedestal,
     magmaWardenActive, spawnBossKey, buildStage20, updateVaultDoor, updateTransition, clearMagmaFx, useTool, inflictEnemyPoison,
-    drawWardenPedestal,
+    drawWardenPedestal, startMagmaAttack, drawMagmaFx, followPlayer,
+    get magmaFx() { return magmaFx; },
     activateScorchingEvolution, endScorchingEvolution, addTransformCharge, igniteEnemy, rollIgnite, updateIgnitions,
     magmaFistSwing, magmaFistDamage, damageSerpent, serpentFistSweep, transformActive, updateScorchingEvolution,
     isFireEnemy, syncTransformUI, drawBeastAura,

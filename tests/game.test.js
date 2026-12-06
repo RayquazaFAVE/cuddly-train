@@ -9315,3 +9315,95 @@ test('Stage 20 pedestal: "Core claimed" only after the Warden of Magma falls, an
   g.drawWardenPedestal(0, 0);
   assert.ok(canvasTexts.includes('Core claimed'), 'after the Warden of Magma falls, the Center is claimed');
 });
+
+// The Warden of Magma fight: movement, readable attacks, and the locked wedge and target.
+test('the Warden of Magma drifts after you between attacks, and stops at a set distance', () => {
+  const { game: g, boss, step } = magmaArena();
+  boss.timer = 999; boss.action = 'recover';
+  g.player.x = boss.x + 300; g.player.y = boss.y;
+  const before = Math.hypot(g.player.x - boss.x, g.player.y - boss.y);
+  step(60, 50);
+  const after = Math.hypot(g.player.x - boss.x, g.player.y - boss.y);
+  assert.ok(after < before - 50, `it closes in: ${before} -> ${after}`);
+  assert.ok(after >= g.MAGMA_TUNING.followStop - 1, 'it stops short of the player');
+});
+
+test('Magma Slash keeps the direction it chose when its warning began', () => {
+  const { game: g, boss, step } = magmaArena();
+  boss.timer = 999; boss.action = 'recover';
+  g.player.x = boss.x + 60; g.player.y = boss.y;
+  g.startMagmaAttack(boss, 'slash');
+  const aim = boss.attackAngle;
+  assert.ok(Math.abs(aim) < 0.01, 'it aims at the player on the right');
+  g.player.x = boss.x - 60; g.player.y = boss.y; // the player runs to the other side
+  step(10, 50);
+  assert.equal(boss.action, 'slashWarn');
+  assert.equal(boss.attackAngle, aim, 'the wedge stays where it was set');
+});
+
+test('Magma Slash hurts only a player inside its wedge when it lands', () => {
+  const { game: g, boss, step } = magmaArena();
+  boss.timer = 999; boss.action = 'recover';
+  g.player.x = boss.x + 50; g.player.y = boss.y;
+  g.startMagmaAttack(boss, 'slash');
+  g.player.x = boss.x - 50; g.player.y = boss.y; // step behind the Warden
+  const hp0 = g.state.hp;
+  step(30, 50);
+  assert.equal(g.state.hp, hp0, 'behind the Warden, the player is not hit');
+  g.startMagmaAttack(boss, 'slash'); // the player is still behind, so the wedge now covers them
+  step(30, 50);
+  assert.ok(g.state.hp < hp0, 'inside the wedge, the player is hit');
+});
+
+test('Incinerate flies at the spot the player stood on when it began', () => {
+  const { game: g, boss, step } = magmaArena();
+  boss.timer = 999; boss.action = 'recover';
+  g.player.x = boss.x + 200; g.player.y = boss.y;
+  g.startMagmaAttack(boss, 'incinerate');
+  const tx = boss.targetX, ty = boss.targetY;
+  g.player.x = boss.x; g.player.y = boss.y + 200; // step aside during the warning
+  step(40, 50);
+  assert.equal(g.magmaFx.shots.length, 1, 'one fireball is fired');
+  const shot = g.magmaFx.shots[0];
+  // Measure from where the shot was fired: the Warden drifts again during its recovery.
+  const dot = (shot.vx * (tx - shot.x) + shot.vy * (ty - shot.y)) /
+    (Math.hypot(shot.vx, shot.vy) * Math.hypot(tx - shot.x, ty - shot.y));
+  assert.ok(dot > 0.999, 'it flies at the locked spot, not at the player now');
+});
+
+test('each attack shows its name while it is wound up', () => {
+  const { game: g, boss } = magmaArena();
+  boss.timer = 999; boss.action = 'recover';
+  const names = { breath: "DRAGON'S BREATH", slash: 'MAGMA SLASH', incinerate: 'INCINERATE', downfall: 'MAGMA DOWNFALL', evolve: 'SCORCHING EVOLUTION' };
+  for (const [kind, name] of Object.entries(names)) {
+    g.startMagmaAttack(boss, kind);
+    canvasTexts.length = 0;
+    g.drawMagmaFx(0, 0);
+    assert.ok(canvasTexts.includes(name), `${kind} is named "${name}"`);
+  }
+});
+
+test('phase 3 runs every attack to its end, without errors or a stuck Warden', () => {
+  const { game: g, boss, step } = magmaArena();
+  g.state.invuln = 1e9; // this run checks the attacks, not whether the player survives them
+  boss.hp = 1000; boss.phase = 3; // a third of its health: phase 3
+  const seen = new Set();
+  let lastAction = null, stuck = 0;
+  for (let i = 0; i < 2400; i++) { // two minutes of game time
+    g.state.hp = g.BALANCE.playerMaxHp;
+    step(1, 50);
+    if (!magmaWardenOf(g)) break;
+    const a = boss.action;
+    seen.add(a);
+    stuck = a === lastAction ? stuck + 1 : 0;
+    lastAction = a;
+    assert.ok(stuck < 1200, `the Warden is stuck in "${a}"`);
+  }
+  for (const a of ['downfallMove', 'downfall', 'evolveCharge', 'evolveDash', 'recover']) {
+    assert.ok(seen.has(a), `phase 3 reaches "${a}"`);
+  }
+});
+
+function magmaWardenOf(g) {
+  return g.magmaWarden && !g.magmaWarden.dead ? g.magmaWarden : null;
+}
