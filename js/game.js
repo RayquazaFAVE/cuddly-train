@@ -4397,7 +4397,7 @@
     const trail = [];
     const count = Math.round(BALANCE.serpentLength / spacing);
     for (let i = 1; i <= count; i++) trail.push({ x: x - Math.cos(angle) * spacing * i, y: y - Math.sin(angle) * spacing * i });
-    return { kind: 'serpent', x, y, angle, targetX: x, targetY: y, retarget: 0, trail };
+    return { kind: 'serpent', x, y, angle, targetX: x, targetY: y, retarget: 0, trail, home: { x, y, angle } };
   }
 
   function pickSerpentTarget(s, area = level) {
@@ -5905,8 +5905,23 @@
     if (serpent.hp > 0) return;
     serpent.dead = true;
     level.serpents = level.serpents.filter((s) => s !== serpent);
+    // The serpent returns at its spawn point the next time you enter this stage.
+    const home = serpent.home || { x: serpent.x, y: serpent.y, angle: serpent.angle };
+    level.serpentRespawns = [...(level.serpentRespawns || []), { x: home.x, y: home.y, angle: home.angle }];
     burst(serpent.x, serpent.y, 18, ['#ff7a2a', '#ffd08a'], 140, 0.6, 0.1);
     Sound.rockBreak();
+  }
+
+  // Serpents killed in this stage come back at their spawn points, once the player re-enters it.
+  function respawnSerpents(lv) {
+    if (!lv.serpentRespawns || !lv.serpentRespawns.length) return;
+    if (!lv.serpents) lv.serpents = [];
+    for (const home of lv.serpentRespawns) {
+      const s = makeSerpent(home.x, home.y, home.angle);
+      pickSerpentTarget(s, lv);
+      lv.serpents.push(s);
+    }
+    lv.serpentRespawns = [];
   }
 
   function isFireEnemy(enemy) {
@@ -6820,6 +6835,7 @@
 
     if (!prev || id !== prev.id) {
       restoreTilesOnEntry(level);
+      respawnSerpents(level);
       slimes.length = 0;
       moles.length = 0;
       spiders.length = 0;
@@ -10664,7 +10680,9 @@
       dynamites: lv.dynamites.map((d) => ({ fromX: d.fromX, fromY: d.fromY, x: d.x, y: d.y,
         targetX: d.targetX, targetY: d.targetY, age: d.age, skeleton: !!d.skeleton, ...(d.fire ? { fire: true } : {}), ...(d.golemShot ? { golemShot: true } : {}) })),
       explosions: lv.explosions.map((e) => ({ x: e.x, y: e.y, age: e.age, duration: e.duration, skeleton: !!e.skeleton })),
+      ...(lv.serpentRespawns && lv.serpentRespawns.length ? { serpentRespawns: lv.serpentRespawns.map((h) => ({ x: h.x, y: h.y, angle: h.angle })) } : {}),
       ...(lv.serpents && lv.serpents.length ? { serpents: lv.serpents.map((s) => ({ x: s.x, y: s.y, angle: s.angle,
+        ...(s.home ? { home: { x: s.home.x, y: s.home.y, angle: s.home.angle } } : {}),
         targetX: s.targetX, targetY: s.targetY, retarget: s.retarget,
         trail: s.trail.map((p) => ({ x: p.x, y: p.y })) })) } : {}),
       boneProjectiles: lv.boneProjectiles.map((b) => ({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, age: b.age })),
@@ -11082,7 +11100,18 @@
           saveObject(p);
           return { x: savePosition(p.x, lv.w * TS), y: savePosition(p.y, lv.h * TS) };
         });
-      return { kind: 'serpent', x, y, angle, targetX, targetY, retarget, trail };
+      // Saves from before respawns existed: the spawn point is taken to be where the serpent is now.
+      let home = { x, y, angle };
+      if (s.home !== undefined) {
+        saveObject(s.home);
+        home = { x: savePosition(s.home.x, lv.w * TS), y: savePosition(s.home.y, lv.h * TS), angle: saveNumber(s.home.angle, -10, 10) };
+      }
+      return { kind: 'serpent', x, y, angle, targetX, targetY, retarget, trail, home };
+    });
+    lv.serpentRespawns = raw.serpentRespawns === undefined ? [] : saveArray(raw.serpentRespawns, 8).map((h) => {
+      saveObject(h);
+      if (!['stage18', 'stage19'].includes(lv.id) || version < 18 || (lv.id === 'stage19' && version < 19)) saveError();
+      return { x: savePosition(h.x, lv.w * TS), y: savePosition(h.y, lv.h * TS), angle: saveNumber(h.angle, -10, 10) };
     });
     lv.prospectors = saveArray(raw.prospectors, 1024).map((p) => restoreEnemy(p, 'prospector', lv, version));
     lv.dynamites = saveArray(raw.dynamites, 1024).map((d) => {

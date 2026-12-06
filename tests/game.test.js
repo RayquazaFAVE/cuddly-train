@@ -9574,3 +9574,41 @@ test('the Magma Beast is drawn as a larger creature, and the miner is not', () =
   assert.doesNotThrow(() => g.drawPlayer(0, 0));
   assert.doesNotThrow(() => g.drawMagmaBeastBody(0, 0));
 });
+
+/* ---- Killed Magma Serpents return when the player re-enters their stage (commit 30) ---- */
+
+test('a killed Magma Serpent stays dead on the spot, then returns at its spawn point on re-entry', () => {
+  const run = freshRun('stage18'), g = run.game;
+  const before = g.level.serpents.length;
+  const victim = g.level.serpents[0];
+  const home = { ...victim.home };
+  g.damageSerpent(victim, 100000);
+  assert.equal(g.level.serpents.length, before - 1, 'gone while the player stays');
+  g.enterLevel('stage17'); // leave...
+  g.enterLevel('stage18'); // ...and come back
+  assert.equal(g.level.serpents.length, before, 'the serpent is back');
+  const back = g.level.serpents.find((s) => s.home.x === home.x && s.home.y === home.y);
+  assert.ok(back, 'it returns at its spawn point');
+  assert.equal(back.x, home.x); assert.equal(back.y, home.y);
+  assert.equal(back.hp, undefined, 'it comes back at full health');
+});
+
+test('the respawn waits for a re-entry, and a save keeps it pending', () => {
+  const run = freshRun('stage18'), g = run.game;
+  const before = g.level.serpents.length;
+  g.damageSerpent(g.level.serpents[0], 100000);
+  const saved = JSON.parse(g.createSaveText());
+  const r = createGame({ autoStart: false, legacyTools: false }).game;
+  r.loadSaveText(JSON.stringify(saved));
+  r.enterLevel('stage17');
+  r.enterLevel('stage18');
+  assert.equal(r.level.serpents.length, before, 'the saved kill still respawns on re-entry');
+});
+
+test('a serpent killed in Volcanic Central does not respawn in another stage', () => {
+  const run = freshRun('stage18'), g = run.game;
+  g.damageSerpent(g.level.serpents[0], 100000);
+  g.enterLevel('stage17');
+  assert.equal((g.level.serpents || []).length, 0, 'no serpents on another stage');
+  assert.equal(g.levels.stage18.serpentRespawns.length, 1, 'the respawn is held for Volcanic Central');
+});
