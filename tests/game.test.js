@@ -111,6 +111,7 @@ function createGame(options = {}) {
     devicePixelRatio: 1,
     localStorage: Object.hasOwn(options, 'storage') ? options.storage : createMemoryStorage(),
     setTimeout: noop,
+    crypto: globalThis.crypto, atob: globalThis.atob,
     URL: { createObjectURL: (blob) => { window.downloadBlob = blob; return 'blob:test'; }, revokeObjectURL: noop },
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
   };
@@ -121,7 +122,9 @@ function createGame(options = {}) {
   const requestAnimationFrame = (fn) => { callbacks.push(fn); return callbacks.length; };
   const math = Object.create(Math);
   math.random = Math.random;
-  vm.runInNewContext(script, { window, document, requestAnimationFrame, console, Blob, Math: math }, { filename: 'game.js' });
+  // Tests can swap in an ephemeral DLC signing key; the shipped game keeps its own.
+  const gameScript = options.dlcKey ? script.replace(/DLC_TEST_PUBLIC_KEY = '[^']*'/, `DLC_TEST_PUBLIC_KEY = '${options.dlcKey}'`) : script;
+  vm.runInNewContext(gameScript, { window, document, requestAnimationFrame, console, Blob, Math: math }, { filename: 'game.js' });
   // Older combat/terrain tests use tier numbers as concise test setup only.
   // Translate them into real equipped crafted tools; the actual game never has tiers.
   if (options.legacyTools !== false) {
@@ -9657,4 +9660,159 @@ test('weapon classes have their own cooldowns and distinct inventory icons', () 
   assert.match(markup, /M5 19 L19 5/, 'Slashing blade icon');
   assert.match(markup, /rotate\(45 16 6\.5\)/, 'Smashing hammer icon');
   assert.match(markup, /M12 2 L15\.5 8/, 'Piercing spear icon');
+});
+
+// ------------------------------------------------------------------ DLC
+// The Warden's Treasure. Test files are signed with an ephemeral key, and the
+// harness swaps that key in for the game's test public key.
+const dlcCrypto = require('node:crypto');
+
+function dlcTestKey() {
+  const pair = dlcCrypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  return { privateKey: pair.privateKey, spki: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+}
+
+function dlcFileText(key, dlc, username, keyId = 'test-2026') {
+  const payload = JSON.stringify({ dlc, account: username, keyId, issued: '2026-12-06T00:00:00.000Z' });
+  const signature = dlcCrypto.sign('sha256', Buffer.from(payload, 'utf8'),
+    { key: key.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
+  return JSON.stringify({ format: 'cuddly-train-dlc', version: 1, payload, signature });
+}
+
+// A started run on a signed-in account; `dlc` adds the Frozen Abyss to it first.
+async function dlcRun({ key, storage, username = 'Miner', dlc = true }) {
+  const run = createGame({ autoStart: false, dlcKey: key.spki, storage });
+  assert.equal(run.game.createAccount(username, 'goldpickle', 'goldpickle').ok, true);
+  if (dlc) assert.equal((await run.game.addDlcFile(dlcFileText(key, 'frozen-abyss', username))).ok, true);
+  run.elements.play.click();
+  run.step(2);
+  return run;
+}
+
+function standAtMinecart(g) { g.player.x = g.level.minecart.x; g.player.y = g.level.minecart.y; }
+
+test('a signed DLC file adds its DLC to the account, and nothing removes it', async () => {
+  const key = dlcTestKey(), storage = createMemoryStorage();
+  const { game: g } = createGame({ autoStart: false, dlcKey: key.spki, storage });
+  assert.equal(g.createAccount('Miner', 'goldpickle', 'goldpickle').ok, true);
+  const file = dlcFileText(key, 'frozen-abyss', 'Miner');
+  assert.deepEqual(Array.from(g.ownedDlcs()), []);
+  assert.equal((await g.addDlcFile(file)).ok, true);
+  assert.deepEqual(Array.from(g.ownedDlcs()), ['frozen-abyss']);
+  const again = await g.addDlcFile(file);
+  assert.equal(again.ok, false);
+  assert.match(again.error, /already on this account/);
+  const later = createGame({ autoStart: false, dlcKey: key.spki, storage });
+  assert.equal(later.game.signIn('Miner', 'goldpickle').ok, true);
+  assert.deepEqual(Array.from(later.game.ownedDlcs()), ['frozen-abyss'], 'the DLC is still there after a fresh start');
+});
+
+test('a DLC file is refused when edited, made for another account, signed by another key, or not a DLC', async () => {
+  const key = dlcTestKey(), other = dlcTestKey(), storage = createMemoryStorage();
+  const { game: g } = createGame({ autoStart: false, dlcKey: key.spki, storage });
+  g.createAccount('Miner', 'goldpickle', 'goldpickle');
+  const edited = JSON.parse(dlcFileText(key, 'frozen-abyss', 'Miner'));
+  edited.payload = edited.payload.replace('"Miner"', '"Digger"');
+  const cases = [
+    [JSON.stringify(edited), /failed its check/],
+    [dlcFileText(key, 'frozen-abyss', 'Digger'), /different account/],
+    [dlcFileText(other, 'frozen-abyss', 'Miner'), /failed its check/],
+    [dlcFileText(key, 'warp-zone', 'Miner'), /not a DLC file/],
+    ['not json at all', /not a DLC file/],
+  ];
+  for (const [text, pattern] of cases) {
+    const result = await g.addDlcFile(text);
+    assert.equal(result.ok, false);
+    assert.match(result.error, pattern);
+  }
+  assert.deepEqual(Array.from(g.ownedDlcs()), []);
+});
+
+test('a DLC file cannot be added while signed out', async () => {
+  const key = dlcTestKey();
+  const { game: g } = createGame({ autoStart: false, dlcKey: key.spki });
+  const result = await g.addDlcFile(dlcFileText(key, 'frozen-abyss', 'Miner'));
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Sign in/);
+});
+
+test('a DLC is turned on for a run, off until it is entered, and locked on after', async () => {
+  const key = dlcTestKey(), storage = createMemoryStorage();
+  const run = await dlcRun({ key, storage });
+  const g = run.game;
+  g.enterLevel('stage1');
+  assert.equal(g.useMinecart(), false, 'the minecart does nothing until the DLC is on');
+  assert.equal(g.setDlcActive('frozen-abyss', true).ok, true);
+  assert.equal(g.dlcActive('frozen-abyss'), true);
+  assert.equal(g.setDlcActive('frozen-abyss', false).ok, true, 'turning it off is allowed before entering');
+  assert.equal(g.dlcActive('frozen-abyss'), false);
+  g.setDlcActive('frozen-abyss', true);
+  standAtMinecart(g);
+  assert.equal(g.useMinecart(), true);
+  assert.match(run.elements['save-confirm-message'].textContent, /cannot turn it off/);
+  run.elements['save-confirm-accept'].click();
+  assert.equal(g.level.id, 'frozenAbyss');
+  assert.equal(g.level.upTarget, 'stage1', 'the mock chamber returns to the Cave Entrance');
+  assert.equal(g.dlcEntered('frozen-abyss'), true);
+  assert.equal(g.setDlcActive('frozen-abyss', false).ok, false, 'locked on once entered');
+  assert.equal(g.dlcActive('frozen-abyss'), true);
+});
+
+test('declining the prompt keeps you in the Cave Entrance', async () => {
+  const key = dlcTestKey(), storage = createMemoryStorage();
+  const run = await dlcRun({ key, storage });
+  const g = run.game;
+  g.enterLevel('stage1');
+  g.setDlcActive('frozen-abyss', true);
+  standAtMinecart(g);
+  assert.equal(g.useMinecart(), true);
+  run.elements['save-confirm-cancel'].click();
+  assert.equal(g.level.id, 'stage1');
+  assert.equal(g.state.mode, 'playing');
+  assert.equal(g.dlcEntered('frozen-abyss'), false);
+});
+
+test('without the DLC on the account, it cannot be turned on', async () => {
+  const key = dlcTestKey(), storage = createMemoryStorage();
+  const run = await dlcRun({ key, storage, dlc: false });
+  const g = run.game;
+  g.enterLevel('stage1');
+  const result = g.setDlcActive('frozen-abyss', true);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /not on this account/);
+  assert.equal(g.dlcActive('frozen-abyss'), false);
+});
+
+test('a save records its active DLCs and only loads on an account that owns them', async () => {
+  const key = dlcTestKey(), storage = createMemoryStorage();
+  const run = await dlcRun({ key, storage });
+  const g = run.game;
+  g.enterLevel('stage1');
+  g.setDlcActive('frozen-abyss', true);
+  standAtMinecart(g);
+  g.useMinecart();
+  run.elements['save-confirm-accept'].click();
+  const text = g.createSaveText();
+  assert.deepEqual(JSON.parse(text).dlcs, { 'frozen-abyss': { active: true, entered: true } });
+
+  const other = createGame({ autoStart: false, dlcKey: key.spki, storage });
+  other.game.createAccount('Digger', 'goldpickle', 'goldpickle');
+  assert.throws(() => other.game.loadSaveText(text), /needs The Frozen Abyss/);
+
+  const same = createGame({ autoStart: false, dlcKey: key.spki, storage });
+  assert.equal(same.game.signIn('Miner', 'goldpickle').ok, true);
+  same.game.loadSaveText(text);
+  same.elements.resume.click();
+  assert.equal(same.game.level.id, 'frozenAbyss');
+  assert.equal(same.game.dlcEntered('frozen-abyss'), true);
+  assert.equal(same.game.setDlcActive('frozen-abyss', false).ok, false, 'the loaded DLC stays locked on');
+});
+
+test('a save with no DLCs records none and loads anywhere', async () => {
+  const key = dlcTestKey(), storage = createMemoryStorage();
+  const run = await dlcRun({ key, storage, dlc: false });
+  assert.equal(JSON.parse(run.game.createSaveText()).dlcs, undefined, 'no DLC field when none is on');
+  const elsewhere = createGame({ autoStart: false, dlcKey: key.spki, storage });
+  elsewhere.game.createAccount('Digger', 'goldpickle', 'goldpickle');
+  elsewhere.game.loadSaveText(run.game.createSaveText());
 });

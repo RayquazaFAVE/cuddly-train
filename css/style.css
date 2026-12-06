@@ -1700,3 +1700,7 @@ kbd {
 .save-slot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .save-slot-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
 .save-slot-pick select { min-width: 0; }
+
+/* DLC rows in the profile and pause menus */
+.dlc-rows { display: grid; gap: 6px; margin: 8px 0; }
+.dlc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }

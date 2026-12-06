@@ -288,6 +288,213 @@
     { id: 'stage19', number: '19', name: "Warden's Approach" },
   ];
 
+  /* ------------------------------------------------------------------ DLC
+     The Warden's Treasure. All DLC content ships in the base game and stays
+     hidden until its file is added to an account (profile menu) and turned on
+     in a run (pause menu). The file is signed with ECDSA P-256 over its payload
+     text, so an edited or copied file fails the check. DLC_TEST_PUBLIC_KEY is a
+     TEST key: replace it with the release public key before shipping. Its
+     private key is never stored in the repository. */
+  const DLC_CATALOG = {
+    'frozen-abyss': { name: 'The Frozen Abyss', series: "The Warden's Treasure", area: 'frozenAbyss', entrance: 'stage1' },
+  };
+  const DLC_FORMAT = 'cuddly-train-dlc';
+  const DLC_VERSION = 1;
+  const DLC_STORE_KEY = 'cuddly-train.dlc.v1';
+  const DLC_MAX_FILE = 4096;
+  const DLC_KEY_ID = 'test-2026';
+  const DLC_TEST_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEla72IQDyh1S/fBlQNdwo7+p4TPfUHM45uTAeJ2CfNX17jFihRnLy9aGd7syDGZbmoMYCCYtylazoBsC8OSZLzw==';
+  const DLC_PUBLIC_KEYS = [{ id: DLC_KEY_ID, spki: DLC_TEST_PUBLIC_KEY }];
+
+  function dlcCatalogEntry(id) { return Object.hasOwn(DLC_CATALOG, id) ? DLC_CATALOG[id] : null; }
+
+  function readDlcStore() {
+    try {
+      const raw = window.localStorage.getItem(DLC_STORE_KEY);
+      const data = raw ? JSON.parse(raw) : {};
+      return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    } catch (err) { return {}; }
+  }
+
+  function writeDlcStore(data) {
+    if (!storageAvailable()) throw new Error('Browser storage is unavailable, so DLCs cannot be saved.');
+    window.localStorage.setItem(DLC_STORE_KEY, JSON.stringify(data));
+  }
+
+  // DLCs on the signed-in account. Nothing in the game removes an entry.
+  function ownedDlcs() {
+    if (!account) return [];
+    const mine = readDlcStore()[account.id];
+    if (!mine || typeof mine !== 'object') return [];
+    return Object.keys(DLC_CATALOG).filter((id) => Object.hasOwn(mine, id));
+  }
+  function ownsDlc(id) { return ownedDlcs().includes(id); }
+
+  function base64Bytes(text) {
+    const binary = window.atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  async function verifyDlcPayload(payload, signature, keyId) {
+    const key = DLC_PUBLIC_KEYS.find((entry) => entry.id === keyId);
+    const subtle = window.crypto && window.crypto.subtle;
+    if (!key || !subtle) return false;
+    try {
+      const publicKey = await subtle.importKey('spki', base64Bytes(key.spki),
+        { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+      return await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey,
+        base64Bytes(signature), utf8Bytes(payload));
+    } catch (err) { return false; }
+  }
+
+  // Adds a signed DLC file to the signed-in account: { ok, dlc? } or { ok: false, error }.
+  async function addDlcFile(text) {
+    if (!account) return { ok: false, error: 'Sign in to add a DLC to your account.' };
+    const notDlc = { ok: false, error: 'That is not a DLC file for this game.' };
+    if (typeof text !== 'string' || text.length > DLC_MAX_FILE) return notDlc;
+    let file, payload;
+    try { file = JSON.parse(text); payload = JSON.parse(file.payload); } catch (err) { return notDlc; }
+    if (!file || typeof file !== 'object' || file.format !== DLC_FORMAT || file.version !== DLC_VERSION ||
+        typeof file.signature !== 'string' || !payload || typeof payload !== 'object' ||
+        !dlcCatalogEntry(payload.dlc)) return notDlc;
+    const accountId = account.id;
+    if (!(await verifyDlcPayload(file.payload, file.signature, payload.keyId))) {
+      return { ok: false, error: 'That DLC file failed its check, so it was not added.' };
+    }
+    if (!account || account.id !== accountId) return { ok: false, error: 'The account changed while the file was checked. Try again.' };
+    if (payload.account !== account.username) return { ok: false, error: 'That DLC file was made for a different account.' };
+    const store = readDlcStore();
+    const mine = store[accountId] && typeof store[accountId] === 'object' ? store[accountId] : {};
+    if (Object.hasOwn(mine, payload.dlc)) return { ok: false, error: `${dlcCatalogEntry(payload.dlc).name} is already on this account.` };
+    store[accountId] = { ...mine, [payload.dlc]: { addedAt: new Date().toISOString() } };
+    try { writeDlcStore(store); } catch (err) { return { ok: false, error: err.message }; }
+    refreshDlcUI();
+    return { ok: true, dlc: payload.dlc };
+  }
+
+  // Per run: state.dlcs[id] = { active, entered }. Turning a DLC on needs it on the account.
+  function dlcActive(id) { return !!(state.dlcs && state.dlcs[id] && state.dlcs[id].active); }
+  function dlcEntered(id) { return !!(state.dlcs && state.dlcs[id] && state.dlcs[id].entered); }
+  function dlcAvailable(id) { return dlcActive(id) && ownsDlc(id); }
+
+  // Turns a DLC on or off for this run. Turning it off is refused once it has been entered.
+  function setDlcActive(id, active) {
+    const entry = dlcCatalogEntry(id);
+    if (!entry || !level || !['playing', 'paused'].includes(state.mode)) return { ok: false, error: 'Start or resume a run first.' };
+    if (!ownsDlc(id)) return { ok: false, error: `${entry.name} is not on this account.` };
+    if (!active && dlcEntered(id)) return { ok: false, error: `${entry.name} is locked on: you have entered it.` };
+    state.dlcs = state.dlcs || {};
+    state.dlcs[id] = { active: !!active, entered: dlcEntered(id) };
+    refreshDlcUI();
+    return { ok: true };
+  }
+
+  function markDlcEntered(areaId) {
+    for (const [id, entry] of Object.entries(DLC_CATALOG)) {
+      if (entry.area === areaId && dlcActive(id)) state.dlcs[id] = { active: true, entered: true };
+    }
+  }
+
+  // Saves record only the DLCs that are on, with whether each has been entered.
+  function saveDlcState() {
+    const out = {};
+    for (const id of Object.keys(DLC_CATALOG)) {
+      if (dlcActive(id)) out[id] = { active: true, entered: dlcEntered(id) };
+    }
+    return out;
+  }
+
+  function refreshPauseDlcs() {
+    if (!el.pauseDlcs) return;
+    el.pauseDlcs.innerHTML = '';
+    for (const id of ownedDlcs()) {
+      const entry = DLC_CATALOG[id], active = dlcActive(id), entered = dlcEntered(id);
+      const row = document.createElement('div'); row.className = 'dlc-row';
+      const label = document.createElement('span');
+      label.textContent = `${entry.name}: ${entered ? 'entered, locked on' : active ? 'on' : 'off'}`;
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'btn btn-quiet';
+      button.textContent = entered ? 'Locked' : active ? 'Deactivate' : 'Activate';
+      button.disabled = entered;
+      button.addEventListener('click', () => {
+        const result = setDlcActive(id, !active);
+        if (result.ok) setSaveStatus(el.pauseSaveStatus, active ? `${entry.name} is off for this run.`
+          : `${entry.name} is on. Its minecart is in the Cave Entrance.`);
+        else setSaveStatus(el.pauseSaveStatus, result.error, true);
+      });
+      row.appendChild(label); row.appendChild(button); el.pauseDlcs.appendChild(row);
+    }
+  }
+
+  function refreshProfileDlcs() {
+    if (!el.profileDlcs) return;
+    el.profileDlcs.innerHTML = '';
+    const owned = ownedDlcs();
+    for (const id of Object.keys(DLC_CATALOG)) {
+      const row = document.createElement('div'); row.className = 'dlc-row';
+      const label = document.createElement('span');
+      label.textContent = `${DLC_CATALOG[id].name}: ${owned.includes(id) ? 'on this account' : 'not added'}`;
+      row.appendChild(label); el.profileDlcs.appendChild(row);
+    }
+  }
+
+  function refreshDlcUI() { refreshProfileDlcs(); refreshPauseDlcs(); }
+
+  async function handleDlcFile() {
+    const file = el.profileDlcFile && el.profileDlcFile.files && el.profileDlcFile.files[0];
+    if (!file) return;
+    el.profileDlcFile.value = '';
+    if (file.size > DLC_MAX_FILE) { setProfileMessage('That is not a DLC file for this game.', true); return; }
+    const result = await addDlcFile(await file.text());
+    if (result.ok) setProfileMessage(`${DLC_CATALOG[result.dlc].name} is on this account. Turn it on during a run from the pause menu.`);
+    else setProfileMessage(result.error, true);
+  }
+
+  // The Cave Entrance minecart leads into the Frozen Abyss. It is hidden until the DLC is on.
+  function minecartHere() { return !!(level && level.minecart && level.id === DLC_CATALOG['frozen-abyss'].entrance); }
+
+  function useMinecart() {
+    const id = 'frozen-abyss', entry = DLC_CATALOG[id];
+    if (state.mode !== 'playing' || !minecartHere() || !dlcAvailable(id)) return false;
+    if (Math.hypot(player.x - level.minecart.x, player.y - level.minecart.y) > 2.5 * TS) {
+      showToast('Walk closer to the minecart.');
+      return false;
+    }
+    pauseGame(true);
+    requestSaveConfirmation('Ride the minecart?',
+      `${entry.name} is a DLC area. Once you enter it, you cannot turn it off for this run. Proceed?`,
+      'Proceed',
+      () => { resumeGame(); enterLevel(entry.area, `Riding the minecart into ${entry.name}.`); },
+      null, () => resumeGame());
+    return true;
+  }
+
+  function drawMinecart(ox, oy) {
+    if (!minecartHere() || !dlcAvailable('frozen-abyss')) return;
+    const x = level.minecart.x + ox, y = level.minecart.y + oy;
+    ctx.save();
+    ctx.strokeStyle = '#7d8a98'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 18, y + 9); ctx.lineTo(x + 18, y + 3);
+    ctx.moveTo(x - 18, y + 14); ctx.lineTo(x + 18, y + 8);
+    ctx.stroke();
+    ctx.fillStyle = '#9fb7c9'; ctx.strokeStyle = '#e6f4ff'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 12, y - 6); ctx.lineTo(x + 12, y - 6); ctx.lineTo(x + 9, y + 6); ctx.lineTo(x - 9, y + 6);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#e6f8ff'; ctx.fillRect(x - 6, y - 3, 4, 2);
+    ctx.restore();
+    if (Math.hypot(player.x - level.minecart.x, player.y - level.minecart.y) <= 4 * TS) {
+      ctx.save();
+      ctx.textAlign = 'center'; ctx.font = '800 11px ui-rounded, system-ui, sans-serif';
+      ctx.fillStyle = '#e6f8ff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 6;
+      ctx.fillText('F / tap · ride to the Frozen Abyss', x, y - 22);
+      ctx.restore();
+    }
+  }
+
   /* -------------------------------------------------------------- balance */
 
   const BALANCE = {
@@ -522,6 +729,10 @@
     profileMessage: document.getElementById('profile-message'),
     profileSaves: document.getElementById('profile-saves'),
     profileSignout: document.getElementById('profile-signout'),
+    profileDlcs: document.getElementById('profile-dlcs'),
+    profileDlcAdd: document.getElementById('profile-dlc-add'),
+    profileDlcFile: document.getElementById('profile-dlc-file'),
+    pauseDlcs: document.getElementById('pause-dlcs'),
     profileDelete: document.getElementById('profile-delete'),
     profileDeleteRow: document.getElementById('profile-delete-row'),
     profileDeletePassword: document.getElementById('profile-delete-password'),
@@ -718,6 +929,7 @@
     fistCombo: 0, fistKind: null, fistTotal: 1, dashCooldown: 0,
     voidPowerTime: 0,
     voidPowerCooldown: 0,
+    dlcs: {}, // per run: { [dlcId]: { active, entered } }
     hp: BALANCE.playerMaxHp,
     healDelay: 0, // seconds remaining after the most recent damaging hit
     healProgress: 0, // progress toward the next one-HP tick
@@ -1096,6 +1308,26 @@
     lv.decor.push({ kind: 'lantern', x: (sax + 3) * TS, y: (say - 2) * TS, phase: 2.2 });
     lv.decor.push({ kind: 'bones', x: (sax + 5) * TS, y: (say + 1) * TS, phase: 1.1 });
 
+    // The Frozen Abyss minecart (a DLC entrance, hidden until the DLC is on).
+    // Seed ore may have landed here, so clear the tile before placing it.
+    const cartTx = sax - 4, cartTy = say + 2;
+    lv.tiles[idx(lv, cartTx, cartTy)] = FLOOR;
+    lv.minecart = { x: (cartTx + 0.5) * TS, y: (cartTy + 0.5) * TS };
+
+    return captureOriginalTiles(lv);
+  }
+
+  // ---- Frozen Abyss (DLC mock) -----------------------------------------------
+
+  // A placeholder chamber for the first DLC. Its stairs return to the Cave Entrance.
+  function buildFrozenAbyss() {
+    const lv = makeLevel('frozenAbyss', 'Frozen Abyss', 40, 28, false);
+    carveRect(lv, 4, 5, 26, 16, FLOOR);
+    const up = { tx: 8, ty: 12 };
+    lv.stairsUp = up;
+    lv.upTarget = 'stage1';
+    lv.tiles[idx(lv, up.tx, up.ty)] = STAIRS_UP;
+    lv.spawn = { x: (up.tx + 0.5) * TS, y: (up.ty + 1.6) * TS };
     return captureOriginalTiles(lv);
   }
 
@@ -3281,6 +3513,7 @@
           if (lift) useElevator(lift);
           else if (level.pedestal && Math.hypot(player.x - level.pedestal.x, player.y - level.pedestal.y) <= 2.5 * TS) useWardenPedestal();
           else if (level.golemShrine && Math.hypot(player.x - level.golemShrine.x, player.y - level.golemShrine.y) <= 2.5 * TS) useGolemShrine();
+          else useMinecart();
         }
         break;
       case 'KeyC':
@@ -3355,6 +3588,7 @@
     if (lift && useElevator(lift)) return;
     if (level.pedestal && Math.hypot(w.x - level.pedestal.x, w.y - level.pedestal.y) <= 34 && useWardenPedestal()) return;
     if (level.golemShrine && Math.hypot(w.x - level.golemShrine.x, w.y - level.golemShrine.y) <= 36 && useGolemShrine()) return;
+    if (level.minecart && Math.hypot(w.x - level.minecart.x, w.y - level.minecart.y) <= 34 && useMinecart()) return;
     const st = stationAt(w.x, w.y);
     if (st) {
       openStation(st.kind);
@@ -6917,6 +7151,9 @@
     if (id === 'stage19' && !levels.stage19) levels.stage19 = buildStage19();
     if (id === 'stage20' && !levels.stage20) levels.stage20 = buildStage20();
     if (id === 'stage21' && !levels.stage21) levels.stage21 = buildStage21();
+    if (id === 'frozenAbyss' && !levels.frozenAbyss) levels.frozenAbyss = buildFrozenAbyss();
+    const dlcArea = Object.keys(DLC_CATALOG).find((key) => DLC_CATALOG[key].area === id);
+    if (dlcArea && !dlcAvailable(dlcArea)) return; // a DLC area opens only while its DLC is on
     if (id === 'special' && !levels.special) levels.special = buildSpecialCave();
     if (!levels[id]) return;
     if (!prev || id !== prev.id) resumedStage13Exit = false;
@@ -6935,6 +7172,7 @@
       if (prev.id === 'stage20') { magmaWarden = null; clearMagmaFx(); }
     }
     level = levels[id];
+    markDlcEntered(id);
     syncWardenUI();
 
     if (!prev || id !== prev.id) {
@@ -7335,6 +7573,7 @@
 
     drawTiles(tx0, ty0, tx1, ty1, ox, oy);
     drawElevators(ox, oy);
+    drawMinecart(ox, oy);
     drawStations(ox, oy);
     drawDecor(ox, oy);
     drawGolemShrine(ox, oy);
@@ -10372,6 +10611,7 @@
     cancelDeleteAccount();
     setProfileMessage('', false);
     renderProfileSaves();
+    refreshProfileDlcs();
   }
 
   function openProfile() {
@@ -10475,6 +10715,7 @@
     saveLoadRevision++;
     runSave = null;
     pendingImport = null;
+    state.dlcs = {};
     Sound.init();
 
     levels.home = buildHome();
@@ -10588,7 +10829,7 @@
     // Ignore focus blips in the first moment of a run, but allow a deliberate
     // pause from the button or Escape immediately.
     if (!force && state.time < 1) return;
-    state.mode = 'paused'; refreshPauseSlotOptions(true);
+    state.mode = 'paused'; refreshPauseSlotOptions(true); refreshPauseDlcs();
     keys.clear();
     clearTouchMove();
     stage.classList.remove('is-playing');
@@ -10711,9 +10952,10 @@
     stage3: buildStage3, stage4: buildStage4, stage5: buildStage5,
     stage6: buildStage6, stage7: buildStage7, stage8: buildStage8, stage9: buildStage9,
     stage10: buildStage10, stage11: buildStage11, stage12: buildStage12, stage13: buildStage13,
-    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, stage19: buildStage19, stage20: buildStage20, stage21: buildStage21, special: buildSpecialCave,
+    stage14: buildStage14, stage15: buildStage15, stage16: buildStage16, stage17: buildStage17, stage18: buildStage18, stage19: buildStage19, stage20: buildStage20, stage21: buildStage21, frozenAbyss: buildFrozenAbyss, special: buildSpecialCave,
   };
   const AREA_NAMES = {
+    frozenAbyss: 'Frozen Abyss',
     home: 'Home Base', stage1: 'Cave Entrance', stage2: 'Dreadful Tunnels',
     stage3: 'Auag Cavern', stage4: 'Stalag Cavern', stage5: 'Alumina Cave',
     stage6: 'Luscious Cave', stage7: 'Spiral Cavern', stage8: 'Haunted Descent',
@@ -10864,6 +11106,7 @@
       traderUnlocked: { copper: traderUnlocked.copper, silver: traderUnlocked.silver,
         gold: traderUnlocked.gold, aluminum: traderUnlocked.aluminum },
       areas,
+      ...(Object.keys(saveDlcState()).length ? { dlcs: saveDlcState() } : {}),
       warden: warden ? Object.fromEntries(WARDEN_SAVE_FIELDS.map((field) => [field, warden[field]])) : null,
       enemies: {
         slimes: slimes.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'slime')),
@@ -11402,6 +11645,16 @@
     if (typeof data.currentLevel !== 'string' || !Object.hasOwn(AREA_BUILDERS, data.currentLevel)) saveError();
 
     const savedState = saveObject(data.state), stats = saveObject(savedState.stats);
+    // Saves record the DLCs they were played with. The account must own each one.
+    const savedDlcs = data.dlcs === undefined ? {} : saveObject(data.dlcs), nextDlcs = {};
+    for (const id of Object.keys(savedDlcs)) {
+      const entry = dlcCatalogEntry(id);
+      if (!entry) saveError('This save uses a DLC this game does not have.');
+      const flags = saveObject(savedDlcs[id]);
+      if (saveBoolean(flags.active) !== true) saveError();
+      if (!ownsDlc(id)) saveError(`This save needs ${entry.name}, which is not on this account.`);
+      nextDlcs[id] = { active: true, entered: saveBoolean(flags.entered) };
+    }
     const oldTools = data.version < 10 ? saveObject(savedState.tools) : null;
     const oldPick = oldTools ? saveInteger(oldTools.pickaxe, 1, data.version === 1 ? 3 : MAX_TIER) : null;
     const oldSword = oldTools ? saveInteger(oldTools.sword, 1, data.version === 1 ? 3 : MAX_TIER) : null;
@@ -11420,6 +11673,7 @@
       elevatorUnlocked: data.version >= 3 ? saveBoolean(savedState.elevatorUnlocked) : false,
       wardenDefeated: data.version >= 6 ? saveBoolean(savedState.wardenDefeated) : false,
       magmaWardenDefeated: data.version >= 20 ? saveBoolean(savedState.magmaWardenDefeated) : false,
+      dlcs: nextDlcs,
       voidPowerTime: data.version >= 6 ? saveNumber(savedState.voidPowerTime, 0, BALANCE.voidPowerDuration) : 0,
       voidPowerCooldown: data.version >= 6 ? saveNumber(savedState.voidPowerCooldown, 0, BALANCE.voidPowerCooldown) : 0,
       invuln: saveNumber(savedState.invuln, 0), cooldown: saveNumber(savedState.cooldown, 0),
@@ -11638,6 +11892,7 @@
     state.elevatorUnlocked = saved.state.elevatorUnlocked;
     state.wardenDefeated = saved.state.wardenDefeated;
     state.magmaWardenDefeated = saved.state.magmaWardenDefeated;
+    state.dlcs = saved.state.dlcs;
     state.voidPowerTime = saved.state.voidPowerTime;
     state.voidPowerCooldown = saved.state.voidPowerCooldown;
     state.invuln = saved.state.invuln;
@@ -12175,6 +12430,8 @@
   bind(el.accountTabCreate, 'click', () => { accountMode = 'create'; applyAccountMode(); });
   bind(el.profileDone, 'click', closeProfile);
   bind(el.profileSignout, 'click', signOutAccount);
+  bind(el.profileDlcAdd, 'click', () => { if (el.profileDlcFile) el.profileDlcFile.click(); });
+  bind(el.profileDlcFile, 'change', handleDlcFile);
   bind(el.profileDelete, 'click', showDeleteAccount);
   bind(el.profileDeleteConfirm, 'click', confirmDeleteAccount);
   bind(el.profileDeleteCancel, 'click', cancelDeleteAccount);
@@ -12284,6 +12541,7 @@
     magmaFistSwing, magmaFistDamage, damageSerpent, transformActive, updateScorchingEvolution,
     magmaDash, updateBeastDash, dealDamage, fistStrike, drawMagmaBeastBody, FIST_ATTACKS,
     drawPlayer, isSolidInLevel,
+    addDlcFile, setDlcActive, useMinecart, dlcActive, dlcEntered, dlcAvailable, ownsDlc, ownedDlcs, DLC_CATALOG,
     get beastDash() { return beastDash; },
     isFireEnemy, syncTransformUI, drawBeastAura,
     get transformSword() { return transformSword; },

@@ -381,6 +381,16 @@
         </section>
 
         <section class="profile-section">
+          <h3>DLC</h3>
+          <div id="profile-dlcs" class="profile-saves"></div>
+          <div class="profile-rename">
+            <button id="profile-dlc-add" class="coin-action" type="button">Add DLC file</button>
+            <input id="profile-dlc-file" type="file" accept="application/json,.json" class="is-hidden" aria-label="DLC file" />
+          </div>
+          <p class="hint">Add a DLC file to this account. Turn a DLC on from the pause menu during a run.</p>
+        </section>
+
+        <section class="profile-section">
           <h3>Save files</h3>
           <div id="profile-saves" class="profile-saves"></div>
           <p class="hint">Downloaded copies live wherever your browser saves files; load one with
@@ -439,6 +449,7 @@
             <button id="import-save-pause" class="btn btn-quiet" type="button">Load save file</button>
           </div>
         </div>
+        <div id="pause-dlcs" class="dlc-rows" aria-label="DLCs on this account"></div>
         <p id="pause-save-status" class="save-status" role="status" aria-live="polite">Save and Exit keeps this run on your account. Download a backup file anytime.</p>
         <p class="hint">Press <kbd>Esc</kbd> to continue</p>
       </div>
