@@ -9575,40 +9575,50 @@ test('the Magma Beast is drawn as a larger creature, and the miner is not', () =
   assert.doesNotThrow(() => g.drawMagmaBeastBody(0, 0));
 });
 
-/* ---- Killed Magma Serpents return when the player re-enters their stage (commit 30) ---- */
+/* ---- Killed Magma Serpents are topped up when the player re-enters their stage ---- */
 
-test('a killed Magma Serpent stays dead on the spot, then returns at its spawn point on re-entry', () => {
+function serpentSafe(g, s) {
+  const lv = g.level, tx = Math.floor(s.x / 32), ty = Math.floor(s.y / 32);
+  const far = (p) => Math.hypot(tx - p.tx, ty - p.ty) >= 6;
+  return !g.isSolidInLevel(lv, tx, ty) && far({ tx: lv.spawn.x / 32, ty: lv.spawn.y / 32 }) &&
+    (!lv.stairsUp || far(lv.stairsUp)) && (!lv.stairsDown || far(lv.stairsDown));
+}
+
+test('a killed Magma Serpent returns on re-entry, and never on the entrance or in a wall', () => {
   const run = freshRun('stage18'), g = run.game;
-  const before = g.level.serpents.length;
-  const victim = g.level.serpents[0];
-  const home = { ...victim.home };
-  g.damageSerpent(victim, 100000);
-  assert.equal(g.level.serpents.length, before - 1, 'gone while the player stays');
+  g.damageSerpent(g.level.serpents[0], 100000);
+  assert.equal(g.level.serpents.length, 1, 'gone while the player stays');
   g.enterLevel('stage17'); // leave...
   g.enterLevel('stage18'); // ...and come back
-  assert.equal(g.level.serpents.length, before, 'the serpent is back');
-  const back = g.level.serpents.find((s) => s.home.x === home.x && s.home.y === home.y);
-  assert.ok(back, 'it returns at its spawn point');
-  assert.equal(back.x, home.x); assert.equal(back.y, home.y);
-  assert.equal(back.hp, undefined, 'it comes back at full health');
+  assert.equal(g.level.serpents.length, 2, 'the serpent is back');
+  const fresh = g.level.serpents[1];
+  assert.equal(fresh.hp, undefined, 'it comes back at full health');
+  assert.ok(serpentSafe(g, fresh), 'it is not on the entrance, the exits, or a wall');
 });
 
 test('the respawn waits for a re-entry, and a save keeps it pending', () => {
   const run = freshRun('stage18'), g = run.game;
-  const before = g.level.serpents.length;
   g.damageSerpent(g.level.serpents[0], 100000);
   const saved = JSON.parse(g.createSaveText());
   const r = createGame({ autoStart: false, legacyTools: false }).game;
   r.loadSaveText(JSON.stringify(saved));
   r.enterLevel('stage17');
   r.enterLevel('stage18');
-  assert.equal(r.level.serpents.length, before, 'the saved kill still respawns on re-entry');
+  assert.equal(r.level.serpents.length, 2, 'the saved kill still respawns on re-entry');
 });
 
-test('a serpent killed in Volcanic Central does not respawn in another stage', () => {
+test('a save from before respawns existed gets its serpents back on re-entry', () => {
+  const run = freshRun('stage19'), g = run.game;
+  g.level.serpents = [];
+  g.enterLevel('stage17');
+  g.enterLevel('stage19');
+  assert.equal(g.level.serpents.length, 5, 'Warden\'s Approach fills back to five');
+  assert.ok(g.level.serpents.every((s) => serpentSafe(g, s)), 'every new serpent is placed safely');
+});
+
+test('a serpent killed in Volcanic Central does not appear in another stage', () => {
   const run = freshRun('stage18'), g = run.game;
   g.damageSerpent(g.level.serpents[0], 100000);
   g.enterLevel('stage17');
   assert.equal((g.level.serpents || []).length, 0, 'no serpents on another stage');
-  assert.equal(g.levels.stage18.serpentRespawns.length, 1, 'the respawn is held for Volcanic Central');
 });
