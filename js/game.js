@@ -171,42 +171,67 @@
   // Tools are individual, non-stackable items. Equipped tools live outside
   // the twenty-slot bag and retain their own remaining durability.
   const TOOL_MATERIALS = {
-    stone: { name: 'Stone', uses: 25, mining: 1, damage: 10, color: '#aeb9c4', ingredient: null, swordName: 'Stone Club' },
-    copper: { name: 'Copper', uses: 40, mining: 2, damage: 15, color: '#dc9c68', ingredient: 'ingot' },
-    iron: { name: 'Iron', uses: 55, mining: 3, damage: 30, color: '#d5e4ec', ingredient: 'ironIngot', swordName: 'Iron Rapier' },
-    silver: { name: 'Silver', uses: 60, mining: 3, damage: 30, color: '#f0f4fb', ingredient: 'liquidSilver', swordName: 'Silver Saber' },
-    titanium: { name: 'Titanium', uses: 80, mining: 4, damage: 35, color: '#a8e4e7', ingredient: 'liquidTitanium' },
+    stone: { name: 'Stone', uses: 25, mining: 1, damage: 10, color: '#aeb9c4', ingredient: null,
+      weapons: { smashing: 'Stone Club', slashing: 'Stone Knife', piercing: 'Stone Spear' } },
+    copper: { name: 'Copper', uses: 40, mining: 2, damage: 15, color: '#dc9c68', ingredient: 'ingot',
+      weapons: { smashing: 'Copper Hammer', slashing: 'Copper Blade', piercing: 'Copper Spear' } },
+    iron: { name: 'Iron', uses: 55, mining: 3, damage: 30, color: '#d5e4ec', ingredient: 'ironIngot',
+      weapons: { smashing: 'Iron Sledge', slashing: 'Iron Sword', piercing: 'Iron Rapier' } },
+    silver: { name: 'Silver', uses: 60, mining: 3, damage: 30, color: '#f0f4fb', ingredient: 'liquidSilver',
+      weapons: { smashing: 'Silver Baton', slashing: 'Silver Scimitar', piercing: 'Silver Pike' } },
+    titanium: { name: 'Titanium', uses: 80, mining: 4, damage: 35, color: '#a8e4e7', ingredient: 'liquidTitanium',
+      weapons: { smashing: 'Titanium Warhammer', slashing: 'Titanium Halberd', piercing: 'Titanium Estoc' } },
     obsidian: { name: 'Obsidian', uses: 75, mining: 5, color: '#927f9b', ingredient: 'obsidian', kinds: ['pickaxe'],
       description: 'One fewer hit than Titanium, minimum one' },
     bone: { name: 'Bone', uses: 55, damage: 30, color: '#e6d8bc', ingredient: 'bone', kinds: ['sword'],
-      swordName: 'Bone Dagger', swordKey: 'boneDagger', description: 'Two Iron-strength hits for one use' },
+      weapons: { smashing: 'Bone Mace', slashing: 'Bone Dagger', piercing: 'Bone Stiletto' }, swordKey: 'boneDagger',
+      description: 'Two Iron-strength hits for one use' },
     vulcanite: { name: 'Vulcanite', uses: 100, mining: 4, damage: 45, color: '#8a4636', ingredient: 'vulcanite',
+      weapons: { smashing: 'Vulcanite Morningstar', slashing: 'Vulcanite Greatsword', piercing: 'Vulcanite Javelin' },
       description: 'Pickaxe mines at Titanium speed and every ore takes two fewer hits, minimum one' },
   };
+  // Weapon classes. Slashing is the base: its damage and durability are the material's.
+  // Smashing adds 5 to both and swings slowly; Piercing takes 5 from both and swings fast.
+  const WEAPON_CLASSES = {
+    slashing: { label: 'Slashing', cooldown: 1, damage: 0, uses: 0 },
+    smashing: { label: 'Smashing', cooldown: 2, damage: 5, uses: 5 },
+    piercing: { label: 'Piercing', cooldown: 0.5, damage: -5, uses: -5 },
+  };
+  const FORGE_OPTIONS = ['pickaxe', 'smashing', 'piercing', 'slashing'];
+  function forgeOptionSpec(option) { return option === 'pickaxe' ? ['pickaxe', 'slashing'] : ['sword', option]; }
+  function weaponClassOf(tool) { return (tool && ITEMS[tool.item].weaponClass) || 'slashing'; }
   // Items that exist only from save version 19 on.
   const V19_ITEMS = ['vulcanite', 'masterKey', 'vulcanitePickaxe', 'vulcaniteSword'];
   const V20_ITEMS = ['bossKey'];
   const RESOURCE_ITEMS = Object.keys(ITEMS);
-  function toolKey(material, kind) {
+  function toolKey(material, kind, weaponClass = 'slashing') {
     const spec = Object.hasOwn(TOOL_MATERIALS, material) && TOOL_MATERIALS[material];
     if (!spec || !['pickaxe', 'sword'].includes(kind) || (spec.kinds && !spec.kinds.includes(kind))) return null;
-    return kind === 'sword' && spec.swordKey ? spec.swordKey : material + (kind === 'pickaxe' ? 'Pickaxe' : 'Sword');
+    if (kind === 'pickaxe') return material + 'Pickaxe';
+    if (!Object.hasOwn(WEAPON_CLASSES, weaponClass)) return null;
+    if (weaponClass === 'slashing') return spec.swordKey || material + 'Sword';
+    return material + (weaponClass === 'smashing' ? 'Smashing' : 'Piercing');
   }
   for (const [material, spec] of Object.entries(TOOL_MATERIALS)) {
     for (const kind of ['pickaxe', 'sword']) {
-      const key = toolKey(material, kind);
-      if (!key) continue;
-      ITEMS[key] = { name: kind === 'sword' && spec.swordName ? spec.swordName : `${spec.name} ${kind === 'pickaxe' ? 'Pickaxe' : 'Sword'}`,
-        color: spec.color, isTool: true, kind, material };
+      for (const weaponClass of kind === 'sword' ? Object.keys(WEAPON_CLASSES) : ['slashing']) {
+        const key = toolKey(material, kind, weaponClass);
+        if (!key) continue;
+        const name = kind === 'pickaxe' ? `${spec.name} Pickaxe` : spec.weapons[weaponClass];
+        ITEMS[key] = { name, color: spec.color, isTool: true, kind, material,
+          ...(kind === 'sword' ? { weaponClass } : {}) };
+      }
     }
   }
   const STONE_MATERIALS = ['stone', 'darkstone', 'basalt'];
   function maxToolUses(tool) {
-    const spec = tool && ITEMS[tool.item] && TOOL_MATERIALS[ITEMS[tool.item].material];
-    return spec ? spec.uses + (tool.mercury ? 10 : 0) : 0;
+    const item = tool && ITEMS[tool.item];
+    const spec = item && TOOL_MATERIALS[item.material];
+    if (!spec) return 0;
+    return spec.uses + (item.weaponClass ? WEAPON_CLASSES[item.weaponClass].uses : 0) + (tool.mercury ? 10 : 0);
   }
-  function makeTool(material, kind, mercury = false) {
-    const item = toolKey(material, kind);
+  function makeTool(material, kind, mercury = false, weaponClass = 'slashing') {
+    const item = toolKey(material, kind, weaponClass);
     if (!item || (mercury && kind !== 'sword')) return null;
     const tool = { item, count: 1, durability: 0, mercury: !!mercury };
     tool.durability = maxToolUses(tool);
@@ -280,9 +305,10 @@
     playerPoisonDuration: 10, playerPoisonTileDamage: 5,
     pickaxeReach: 2.2 * TS,
     pickaxeCooldown: 0.3,
-    swordCooldown: 0.36,
     swordRange: 72,
     swordArc: 1.15, // radians either side of the aim direction
+    smashReach: 80, smashHalfWidth: 40, // Smashing: a square in front of the player
+    pierceReach: 110, pierceHalfWidth: 10, // Piercing: a thin forward thrust
     playerSpeed: 170,
     playerRadius: 10,
     invulnerableTime: 0.9,
@@ -2584,10 +2610,39 @@
     return sword ? TOOL_MATERIALS[ITEMS[sword.item].material].damage : BALANCE.swordDamage;
   }
 
+  // Which weapon classes an enemy is weak or resistant to. Unlisted enemies take normal damage.
+  function weaponMatchup(enemy) {
+    if (!enemy) return null;
+    // Slimes carry no kind of their own; any enemy without one is a slime.
+    switch (enemy.kind || 'slime') {
+      case 'slime': return enemy.purple ? { weak: ['slashing'], resist: ['piercing'] } : { weak: ['slashing'], resist: ['smashing'] };
+      case 'mole': return { weak: ['smashing'], resist: ['piercing'] };
+      case 'prospector': return enemy.skeleton ? { weak: ['slashing'], resist: ['piercing'] } : { weak: ['slashing'], resist: ['smashing'] };
+      case 'golem': return enemy.mercury ? { weak: ['slashing'], resist: ['smashing'] } : { weak: ['smashing'], resist: ['piercing'] };
+      case 'spider': case 'scorpion': return { weak: ['smashing'], resist: ['slashing'] };
+      case 'crabock': return { weak: ['smashing'], resist: ['piercing', 'slashing'] };
+      case 'ghost': case 'graveDigger': return { weak: ['piercing', 'slashing'], resist: ['smashing'] };
+      case 'skeleton': case 'infectedSkeleton': return { weak: ['smashing'], resist: ['piercing'] };
+      default: return null; // Magma Serpents and the Wardens have no matchups
+    }
+  }
+
+  // Weakness doubles the damage dealt, and resistance halves it.
+  function matchupMultiplier(enemy, weaponClass) {
+    const m = weaponMatchup(enemy);
+    if (!m) return 1;
+    if (m.weak.includes(weaponClass)) return 2;
+    if (m.resist.includes(weaponClass)) return 0.5;
+    return 1;
+  }
+
   function playerSwordDamage(enemy) {
+    const weaponClass = weaponClassOf(equipment.sword);
     const silverBonus = equipment.sword && ITEMS[equipment.sword.item].material === 'silver' &&
       enemy && (enemy.kind === 'ghost' || enemy.kind === 'graveDigger') ? 1.5 : 1;
-    return tierDamage() * silverBonus * (state.voidPowerTime > 0 ? BALANCE.voidPowerMultiplier : 1);
+    const base = tierDamage() + WEAPON_CLASSES[weaponClass].damage;
+    return base * silverBonus * (state.voidPowerTime > 0 ? BALANCE.voidPowerMultiplier : 1) *
+      matchupMultiplier(enemy, weaponClass);
   }
 
   function pickaxeHits(def) {
@@ -2882,7 +2937,10 @@
     // --- forge ---
     el.forgeMercury.classList.toggle('is-hidden', !state.mercuryDiscovered);
     for (const [material, row] of Object.entries(forgeUi)) {
-      for (const [kind, button] of Object.entries(row)) button.disabled = !planToolCraft(material, kind);
+      for (const [option, button] of Object.entries(row)) {
+        const [kind, weaponClass] = forgeOptionSpec(option);
+        button.disabled = !planToolCraft(material, kind, weaponClass);
+      }
     }
     el.forgeMercuryCount.textContent = `${countItem('mercury')} Mercury in bag`;
     el.upgradeMercury.disabled = !equipment.sword || equipment.sword.mercury || countItem('mercury') < 3;
@@ -3054,14 +3112,15 @@
       }
       row.appendChild(detail);
       const controls = {};
-      for (const kind of ['pickaxe', 'sword']) {
-        const key = toolKey(material, kind);
+      for (const option of FORGE_OPTIONS) {
+        const [kind, weaponClass] = forgeOptionSpec(option);
+        const key = toolKey(material, kind, weaponClass);
         if (!key) continue;
         const button = document.createElement('button'); button.type = 'button'; button.className = 'coin-action';
-        button.textContent = kind === 'pickaxe' ? 'Pickaxe' : spec.swordName ? spec.swordName.slice(spec.name.length + 1) : 'Sword';
+        button.textContent = option === 'pickaxe' ? 'Pickaxe' : WEAPON_CLASSES[option].label;
         button.setAttribute('aria-label', `Craft ${ITEMS[key].name}`);
-        button.addEventListener('click', () => craftTool(material, kind));
-        row.appendChild(button); controls[kind] = button;
+        button.addEventListener('click', () => craftTool(material, kind, weaponClass));
+        row.appendChild(button); controls[option] = button;
       }
       forgeUi[material] = controls; el.forgeRecipes.appendChild(row);
     }
@@ -3069,8 +3128,8 @@
 
   // Plan on a copy: a full bag can craft if spending ingredients opens a slot,
   // but never consumes ingredients if the finished tool has nowhere to go.
-  function planToolCraft(material, kind) {
-    if (!toolKey(material, kind)) return null;
+  function planToolCraft(material, kind, weaponClass = 'slashing') {
+    if (!toolKey(material, kind, weaponClass)) return null;
     const bag = inventory.map((cell) => cell ? { ...cell } : null);
     const ingredients = material === 'stone' ? STONE_MATERIALS : [TOOL_MATERIALS[material].ingredient];
     let remaining = 3;
@@ -3085,16 +3144,16 @@
     if (remaining) return null;
     const free = bag.indexOf(null);
     if (free < 0) return null;
-    bag[free] = makeTool(material, kind);
+    bag[free] = makeTool(material, kind, false, weaponClass);
     return bag;
   }
 
-  function craftTool(material, kind) {
+  function craftTool(material, kind, weaponClass = 'slashing') {
     if (!level || !level.isBase || state.mode !== 'station' || state.openStation !== 'forge') return false;
-    const plan = planToolCraft(material, kind);
+    const plan = planToolCraft(material, kind, weaponClass);
     if (!plan) { el.forgeHint.textContent = 'Need 3 matching materials and room for the tool.'; return false; }
     commitExchange(plan); refreshStation(); Sound.forge();
-    el.forgeHint.textContent = `Crafted ${ITEMS[toolKey(material, kind)].name}. Open your inventory to equip it.`;
+    el.forgeHint.textContent = `Crafted ${ITEMS[toolKey(material, kind, weaponClass)].name}. Open your inventory to equip it.`;
     return true;
   }
 
@@ -3353,12 +3412,12 @@
       state.swingDir = aimAngle();
       hitTile();
     } else {
-      state.cooldown = BALANCE.swordCooldown;
+      state.cooldown = WEAPON_CLASSES[weaponClassOf(equipment.sword)].cooldown;
       state.swingDir = aimAngle();
       Sound.swing();
       // A dagger activation consists of two complete strikes, but the pair
       // consumes only one use, and a miss still costs nothing.
-      const dagger = ITEMS[equipment.sword.item].material === 'bone';
+      const dagger = ITEMS[equipment.sword.item].material === 'bone' && weaponClassOf(equipment.sword) === 'slashing';
       state.swingDouble = dagger;
       let hit = swordSweep();
       if (dagger) hit = swordSweep() || hit;
@@ -3470,6 +3529,25 @@
       Math.hypot(enemy.x - player.x, enemy.y - player.y) <= BALANCE.swordRange + enemy.r);
   }
 
+  // Whether an enemy is inside a weapon's reach. Slashing is the arc; Smashing is a square in
+  // front of the player; Piercing is a thin thrust. The overlapping case stays in contact for slashes.
+  function weaponReaches(s, weaponClass, aim) {
+    const dx = s.x - player.x, dy = s.y - player.y, dist = Math.hypot(dx, dy);
+    if (weaponClass === 'slashing') {
+      if (dist > BALANCE.swordRange + s.r) return false;
+      let diff = Math.abs(Math.atan2(dy, dx) - aim);
+      if (diff > Math.PI) diff = TAU - diff;
+      // An enemy overlapping the player is in contact whichever way they point.
+      return !(diff > BALANCE.swordArc && dist > 6);
+    }
+    const along = dx * Math.cos(aim) + dy * Math.sin(aim);
+    const across = Math.abs(-dx * Math.sin(aim) + dy * Math.cos(aim));
+    if (weaponClass === 'smashing') {
+      return along >= -s.r && along <= BALANCE.smashReach + s.r && across <= BALANCE.smashHalfWidth + s.r;
+    }
+    return along >= -s.r && along <= BALANCE.pierceReach + s.r && across <= BALANCE.pierceHalfWidth + s.r;
+  }
+
   function swordSweep() {
     const aim = state.swingDir;
     let hitAny = false;
@@ -3480,15 +3558,8 @@
       if (s.dead) continue;
       const dx = s.x - player.x;
       const dy = s.y - player.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist > BALANCE.swordRange + s.r) continue;
-
       const ang = Math.atan2(dy, dx);
-      let diff = Math.abs(ang - aim);
-      if (diff > Math.PI) diff = TAU - diff;
-      // An enemy overlapping the player is in contact whichever way they
-      // point; still honor the aimed arc for everyone further away.
-      if (diff > BALANCE.swordArc && dist > 6) continue;
+      if (!weaponReaches(s, weaponClassOf(equipment.sword), aim)) continue;
 
       hitAny = true;
       addTransformCharge(BALANCE.transformHitGain);
@@ -9046,11 +9117,35 @@
   }
 
   // The swing arc, thrown out in the aim direction.
+  // Smashing: a square that slams out in front of the player. Piercing: a thin thrust.
+  function drawSmashOrThrust(ox, oy, weaponClass, t) {
+    ctx.save();
+    ctx.translate(player.x + ox, player.y + oy);
+    ctx.rotate(state.swingDir);
+    ctx.globalAlpha = (1 - t) * 0.85;
+    if (weaponClass === 'smashing') {
+      const grow = lerp(0.6, 1, Math.min(1, t * 1.6));
+      const w = BALANCE.smashReach * grow, h = BALANCE.smashHalfWidth * 2 * grow;
+      ctx.fillStyle = 'rgba(255, 200, 120, 0.35)';
+      ctx.fillRect(0, -h / 2, w, h);
+      ctx.strokeStyle = 'rgba(255, 220, 160, 0.95)'; ctx.lineWidth = 3;
+      ctx.strokeRect(0, -h / 2, w, h);
+    } else {
+      ctx.strokeStyle = 'rgba(235, 246, 255, 0.95)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(BALANCE.pierceReach * Math.min(1, t * 2.2), 0); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawSwing(ox, oy) {
     if (state.cooldown <= 0) return;
     if (transformActive()) { drawFistSwing(ox, oy); return; }
-    const total = state.tool === 'pickaxe' ? BALANCE.pickaxeCooldown : BALANCE.swordCooldown;
+    const total = state.tool === 'pickaxe' ? BALANCE.pickaxeCooldown : WEAPON_CLASSES[weaponClassOf(equipment.sword)].cooldown;
     const t = 1 - state.cooldown / total;
+    if (state.tool === 'sword' && weaponClassOf(equipment.sword) !== 'slashing') {
+      drawSmashOrThrust(ox, oy, weaponClassOf(equipment.sword), t);
+      return;
+    }
 
     const x = player.x + ox;
     const y = player.y + oy;

@@ -375,7 +375,7 @@ test('the Forge crafts Copper tools using liquid Copper', () => {
   assert.equal(game.pickaxeHits(game.TILES[game.COPPER]), 2);
   game.addItem('ingot', 6); game.openStation('forge');
   const row = elements['forge-recipes'].children[1];
-  row.children[1].click(); row.children[2].click();
+  row.children[1].click(); row.children[4].click();
   assert.equal(game.countItem('ingot'), 0);
   equipCrafted(game, 'copperPickaxe'); equipCrafted(game, 'copperSword');
   assert.equal(game.pickaxeHits(game.TILES[game.COPPER]), 1);
@@ -1737,9 +1737,10 @@ test('defeated Large Slimes split into two untouched regular slimes', () => {
   aimSwordAt(game, large);
   game.state.cooldown = 0;
   game.swing();
-  assert.equal(large.hp, 90);
+  // Iron Sword (30) against a Slime's Slashing weakness: 60 per hit, so 120 HP takes two hits.
+  assert.equal(large.hp, 60);
   assert.equal(game.slimes.length, 1);
-  for (let i = 0; i < 3; i++) { game.state.cooldown = 0; game.swing(); }
+  game.state.cooldown = 0; game.swing();
   assert.equal(large.dead, true);
   const children = game.slimes.filter((slime) => !slime.dead);
   assert.equal(children.length, 2);
@@ -1755,7 +1756,7 @@ test('defeated Large Slimes split into two untouched regular slimes', () => {
   children[1].x = game.player.x - 120;
   children[1].y = game.player.y;
   aimSwordAt(game, children[0]);
-  for (let i = 0; i < 2; i++) { game.state.cooldown = 0; game.swing(); }
+  game.state.cooldown = 0; game.swing(); // one Iron hit (60) kills a regular slime
   assert.equal(children[0].dead, true);
   assert.equal(game.slimes.filter((slime) => !slime.dead && slime.tiny).length, 2);
 });
@@ -1806,11 +1807,10 @@ test('Spiders path around stalagmites and can be defeated without splitting', ()
   game.player.x = spider.x - 30;
   game.player.y = spider.y;
   aimSwordAt(game, spider);
-  game.state.tools.sword = 1;
+  // Spiders are weak to Smashing: a Stone Club hit does 15 x 2 = 30, enough for one blow.
+  game.equipment.sword = game.makeTool('stone', 'sword', false, 'smashing');
   game.state.cooldown = 0;
   game.swing();
-  assert.equal(spider.hp, 20);
-  for (let i = 0; i < 2; i++) { game.state.cooldown = 0; game.swing(); }
   assert.equal(spider.dead, true);
   assert.equal(game.state.spidersSlain, 1);
   assert.equal(game.slimes.length, 0, 'spiders do not split');
@@ -3202,7 +3202,8 @@ test('Tropical Slimes wander harmlessly until individually attacked; their offsp
   step(1);
   assert.equal(a.chasing, true);
   assert.equal(game.state.hp, 80);
-  for (let i = 0; i < 5; i++) { game.state.cooldown = 0; game.swing(); }
+  // Stop once it dies: the offspring sit where it was, and further swings would hit them.
+  for (let i = 0; i < 5 && !a.dead; i++) { game.state.cooldown = 0; game.swing(); }
   assert.equal(a.dead, true);
   const children = game.slimes.filter((s) => s !== a && s !== b);
   assert.equal(children.length, 2);
@@ -3558,7 +3559,8 @@ test('newly spawned Golems have doubled adaptive health at every sword tier, wit
       game.golems.length = 0; game.golems.push(golem);
       aimSwordAt(game, golem);
       game.state.tools.sword = tier; // the shared aim helper defaults to T3
-      const oldHits = Math.ceil(2 * (base + damage) / damage) - 1;
+      const hitDamage = damage * (mercuryGolem ? 2 : 1); // Mercury Golems are weak to Slashing
+      const oldHits = Math.ceil(2 * (base + damage) / hitDamage) - 1;
       for (let hit = 0; hit < oldHits; hit++) { game.state.cooldown = 0; game.swing(); }
       assert.equal(golem.dead, false, `tier ${tier}, Mercury Edge ${mercurySword}, Mercury Golem ${mercuryGolem}`);
       game.state.cooldown = 0; game.swing();
@@ -3946,15 +3948,16 @@ test('Ghosts prefer graves while wandering and ignore Mercury poison', () => {
   assert.ok(nearest() < before, 'idle ghosts steer back toward a nearby grave');
   game.player.x = ghost.x - 26; game.player.y = ghost.y;
   aimSwordAt(game, ghost); game.state.tools.sword = 4; game.state.mercurySword = true;
-  for (let hit = 1; hit <= 5; hit++) {
+  // Ghosts are weak to Slashing: each Titanium hit does 70, so three hits finish one.
+  for (let hit = 1; hit <= 3; hit++) {
     game.state.cooldown = 0; game.swing();
-    if (hit < 5) { assert.equal(ghost.dead, false); assert.equal(ghost.hp, 175 - hit * 35); }
+    if (hit < 3) { assert.equal(ghost.dead, false); assert.equal(ghost.hp, 175 - hit * 70); }
   }
   assert.equal(ghost.dead, true);
   assert.equal(game.state.ghostsSlain, 1);
 });
 
-test('Grave Diggers flee on detection, become hostile when hit, and take six Titanium hits', () => {
+test('Grave Diggers flee on detection, become hostile when hit, and fall to three Titanium slashes', () => {
   const { game, step } = createGame();
   game.enterLevel('stage8'); suppressNewEnemySpawns(game.level);
   for (let y = 8; y <= 12; y++) for (let x = 8; x <= 20; x++) game.setTile(x, y, game.FLOOR);
@@ -3966,10 +3969,10 @@ test('Grave Diggers flee on detection, become hostile when hit, and take six Tit
   assert.ok(digger.x < x, 'an unprovoked digger runs away');
   game.player.x = digger.x + 25; game.player.y = digger.y;
   aimSwordAt(game, digger); game.state.tools.sword = 4; game.state.mercurySword = false;
-  for (let hit = 1; hit <= 6; hit++) {
+  for (let hit = 1; hit <= 3; hit++) { // weak to Slashing: 70 per Titanium hit
     game.state.cooldown = 0; game.swing();
     assert.equal(digger.provoked, true);
-    if (hit < 6) { assert.equal(digger.dead, false); assert.equal(digger.hp, 210 - hit * 35); }
+    if (hit < 3) { assert.equal(digger.dead, false); assert.equal(digger.hp, 210 - hit * 70); }
   }
   assert.equal(digger.dead, true);
   assert.equal(game.state.graveDiggersSlain, 1);
@@ -3988,7 +3991,7 @@ test('a Grave Digger shovel spin visibly winds up and hurts every adjacent tile 
   game.graveDiggers.push(digger);
   game.player.x = 21.5 * 32; game.player.y = digger.y;
   aimSwordAt(game, digger); game.state.tools.sword = 4; game.state.cooldown = 0; game.swing();
-  assert.equal(digger.hp, 175); assert.equal(digger.provoked, true);
+  assert.equal(digger.hp, 140); assert.equal(digger.provoked, true); // one Titanium slash: 70, Slashing is weak here
   game.graveDiggers.push(bystander); game.ghosts.push(ghost, outside);
   step(1);
   assert.ok(digger.spinWindup > 0, 'the attack has a warning period');
@@ -3998,7 +4001,7 @@ test('a Grave Digger shovel spin visibly winds up and hurts every adjacent tile 
   assert.equal(ghost.hp, 115, 'a ghost in the adjacent tile is hit');
   assert.equal(bystander.hp, 150, 'another Grave Digger can be hit');
   assert.equal(outside.hp, 175, 'a creature two tiles away is outside the spin');
-  assert.equal(digger.hp, 175, 'the attacker never damages itself');
+  assert.equal(digger.hp, 140, 'the attacker never damages itself');
   assert.equal(bystander.provoked, false, 'a shovel hit is not a player attack');
   assert.ok(digger.spinFlash > 0);
   game.player.x = digger.x + 26; game.player.y = digger.y; game.state.invuln = 0;
@@ -4798,7 +4801,7 @@ test('Void Power works via X or touch button, boosts sword damage by 50%, and re
   const ghost = g.makeGhost(g.player.x + 50, g.player.y); g.ghosts.push(ghost);
   aimSwordAt(g, ghost); g.state.tools.sword = 4; g.state.mercurySword = true;
   g.state.cooldown = 0; g.swing();
-  assert.equal(ghost.hp, 175 - 52.5, 'Void boosts Ghost damage, while Mercury poison does not apply');
+  assert.equal(ghost.hp, 175 - 105, 'Void and the Ghost weakness double the Titanium hit, and Mercury poison does not apply');
   ghost.dead = true;
   g.enterLevel('stage5'); suppressNewEnemySpawns(g.level);
   const golem = g.makeGolem(g.player.x + 50, g.player.y); g.golems.push(golem);
@@ -5135,13 +5138,13 @@ test('Purple Slimes split into 1.5x-health minis, each dropping zero or one Amet
     math.random = () => random;
     const slime = g.makeSlime(g.player.x + 50, g.player.y, false, false, false, true);
     assert.equal(slime.hp, 90); assert.equal(slime.purple, true); g.slimes.push(slime);
-    aimSwordAt(g, slime); g.state.tools.sword = 4;
-    for (let n = 0; n < 3; n++) { g.state.cooldown = 0; g.swing(); }
+    aimSwordAt(g, slime); g.state.tools.sword = 4; // Titanium: 35 x 2 (Purple Slimes are weak to Slashing) = 70
+    for (let n = 0; n < 3 && !slime.dead; n++) { g.state.cooldown = 0; g.swing(); }
     assert.equal(slime.dead, true);
     const minis = g.slimes.filter((s) => !s.dead);
     assert.equal(minis.length, 2);
     for (const mini of minis) { assert.equal(mini.tiny, true); assert.equal(mini.purple, true); assert.equal(mini.hp, 45); }
-    for (let n = 0; n < 2; n++) { g.state.cooldown = 0; g.swing(); }
+    for (let n = 0; n < 2 && !minis.every((s) => s.dead); n++) { g.state.cooldown = 0; g.swing(); }
     assert.ok(minis.every((s) => s.dead));
     const drops = g.pickups.filter((p) => p.item === 'amethyst');
     assert.equal(drops.length, random === 0 ? 2 : 0);
@@ -5158,7 +5161,7 @@ test('Crabocks have slower spider movement, higher health and their own defeat s
   assert.equal(crab.chasing, true); assert.ok(crab.x - g.player.x < distance);
   g.player.x = crab.x - 20; g.player.y = crab.y; g.state.invuln = 0; step(1);
   assert.equal(g.state.hp, 100 - g.BALANCE.spiderDamage);
-  g.player.x = crab.x - 45; g.player.y = crab.y; aimSwordAt(g, crab); g.state.tools.sword = 4;
+  g.player.x = crab.x - 45; g.player.y = crab.y; aimSwordAt(g, crab); g.equipment.sword = g.makeTool('titanium', 'sword', false, 'smashing');
   for (let i = 0; i < 3; i++) { g.state.cooldown = 0; g.swing(); }
   assert.equal(crab.dead, true); assert.equal(g.state.crabocksSlain, 1); assert.equal(g.state.spidersSlain, 0);
   g.state.hp = g.BALANCE.spiderDamage; g.state.invuln = 0;
@@ -5496,18 +5499,19 @@ test('Stage 13 naturally spawns all four requested variants and no disguised ske
   assert.equal(g.level.graves.length, 0);
 });
 
-test('new enemies take exactly 14, 12, 9 and 9 unenhanced T4 sword hits', () => {
+test('new enemies take exactly 14, 6, 18 and 9 unenhanced T4 sword hits, scaled by their matchups', () => {
   const { game: g } = ancientMineArena();
   const cases = [
-    ['Ancient Golem', g.golems, () => g.makeGolem(g.player.x + 40, g.player.y, false, 35, false, true), 14, 490],
-    ['Skeleton Prospector', g.prospectors, () => g.makeProspector(g.player.x + 40, g.player.y, true), 12, 420],
-    ['Venom Spider', g.spiders, () => g.makeSpider(g.player.x + 40, g.player.y, false, true), 9, 315],
-    ['Skeleton', g.infectedSkeletons, () => g.makeInfectedSkeleton(g.player.x + 40, g.player.y, -1, true), 9, 315],
+    // Last: the health left after all but the final hit (each hit is 35 times the matchup multiplier).
+    ['Ancient Golem', g.golems, () => g.makeGolem(g.player.x + 40, g.player.y, false, 35, false, true), 14, 490, 35],
+    ['Skeleton Prospector', g.prospectors, () => g.makeProspector(g.player.x + 40, g.player.y, true), 6, 420, 70],
+    ['Venom Spider', g.spiders, () => g.makeSpider(g.player.x + 40, g.player.y, false, true), 18, 315, 17.5],
+    ['Skeleton', g.infectedSkeletons, () => g.makeInfectedSkeleton(g.player.x + 40, g.player.y, -1, true), 9, 315, 35],
   ];
-  for (const [name, list, create, hits, hp] of cases) {
+  for (const [name, list, create, hits, hp, last] of cases) {
     const enemy = create(); list.push(enemy); assert.equal(enemy.maxHp, hp, name);
     for (let i = 0; i < hits - 1; i++) hitWithSword(g, enemy, 4, false);
-    assert.equal(enemy.hp, 35, `${name} survives until the last hit`);
+    assert.equal(enemy.hp, last, `${name} survives until the last hit`);
     assert.equal(enemy.dead, false);
     hitWithSword(g, enemy, 4, false);
     assert.equal(enemy.dead, true, `${name} dies on hit ${hits}`);
@@ -5645,15 +5649,15 @@ test('Mercury sword poison ticks 5% max HP each second for four to eight seconds
   assert.equal(skeleton.poisonTime, 8);
 });
 
-test('Ghosts and Venom Spiders take ordinary sword damage but are immune to Mercury poison', () => {
+test('Ghosts and Venom Spiders take Slashing scaled by their matchups, and are immune to Mercury poison', () => {
   const run = ancientMineArena(), g = run.game;
   const venom = g.makeSpider(g.player.x + 40, g.player.y, false, true); venom.speed = 0;
   g.spiders.push(venom); hitWithSword(g, venom, 4, true);
-  assert.equal(venom.hp, 280); assert.equal(venom.poisonTime, 0);
+  assert.equal(venom.hp, 315 - 17.5); assert.equal(venom.poisonTime, 0); // Venom Spiders resist Slashing
   g.spiders.length = 0; g.enterLevel('stage8'); suppressNewEnemySpawns(g.level);
   const ghost = g.makeGhost(g.player.x + 40, g.player.y); g.ghosts.push(ghost);
-  hitWithSword(g, ghost, 4, true); assert.equal(ghost.hp, 140); assert.equal(ghost.poisonTime, 0);
-  g.state.invuln = 999; run.step(25); assert.equal(ghost.hp, 140);
+  hitWithSword(g, ghost, 4, true); assert.equal(ghost.hp, 175 - 70); assert.equal(ghost.poisonTime, 0); // Ghosts are weak to Slashing
+  g.state.invuln = 999; run.step(25); assert.equal(ghost.hp, 175 - 70);
 });
 
 test('Mercury poison applies to each ordinary enemy family, including both Skeleton variants', () => {
@@ -5673,13 +5677,16 @@ test('Mercury poison applies to each ordinary enemy family, including both Skele
     list.push(enemy);
   }
   g.state.invuln = 999; run.math.random = () => 0;
+  // A Stone Knife (10, Slashing) hits each enemy with its matchup: Slime, Prospector and Grave Digger are weak (20),
+  // Spider and Crabock resist (5), and the rest take 10 (the Golem here is ordinary, not Mercury).
+  const direct = [20, 10, 5, 5, 10, 20, 20, 10, 10];
   hitWithSword(g, enemies[0][1], 1, true); // one sweep reaches every enemy
-  for (const [, e] of enemies) {
-    assert.equal(e.hp, e.maxHp - 10, `${e.kind || 'slime'} direct damage`);
+  enemies.forEach(([, e], i) => {
+    assert.equal(e.hp, e.maxHp - direct[i], `${e.kind || 'slime'} direct damage`);
     assert.equal(e.poisonTime, 4, `${e.kind || 'slime'} gets poisoned`);
-  }
+  });
   run.step(20);
-  for (const [, e] of enemies) approx(e.hp, e.maxHp - 10 - e.maxHp * 0.05);
+  enemies.forEach(([, e], i) => approx(e.hp, e.maxHp - direct[i] - e.maxHp * 0.05));
 });
 
 test('poison slows ordinary enemies to 75% of their normal actual movement speed', () => {
@@ -5892,7 +5899,7 @@ test('genuine version-7 Amethyst saves preserve old enemy state and Mercury gran
   loaded.elements.resume.click();
   const crabock = loaded.game.spiders[0]; loaded.game.player.x = crabock.x - 40; loaded.game.player.y = crabock.y;
   hitWithSword(loaded.game, crabock, 3, true);
-  assert.equal(crabock.hp, 32); assert.ok(crabock.poisonTime >= 4 && crabock.poisonTime <= 8);
+  assert.equal(crabock.hp, 47, 'Crabocks resist Slashing: Iron 30 becomes 15'); assert.ok(crabock.poisonTime >= 4 && crabock.poisonTime <= 8);
 });
 
 test('Skeleton bomb flight and explosion appearance remain the small-radius variant across reload', () => {
@@ -6217,11 +6224,11 @@ test('new saves begin with six stored Stone, an empty 20-slot bag, and no equipp
   assert.equal(g.getTile(6, 5), g.STONE);
 });
 
-test('the six stored Stone make one Stone Pickaxe and one Stone Club, equipped separately', () => {
+test('the six stored Stone make one Stone Pickaxe and one Stone Knife, equipped separately', () => {
   const { game: g, elements, listeners } = newToolRun();
   g.openStation('storage'); assert.equal(g.withdrawFromStorage('stone', 6), 6); g.closeStation();
   g.openStation('forge');
-  const row = elements['forge-recipes'].children[0]; row.children[1].click(); row.children[2].click();
+  const row = elements['forge-recipes'].children[0]; row.children[1].click(); row.children[4].click();
   assert.equal(g.countItem('stone'), 0); assert.equal(g.storage.stone, 0);
   assert.equal(g.countItem('stonePickaxe'), 1); assert.equal(g.countItem('stoneSword'), 1);
   assert.equal(g.equipment.pickaxe, null); g.closeStation();
@@ -6289,7 +6296,7 @@ test('pickaxes spend durability per block broken, while swords spend durability 
   assert.equal(g.getTile(6, 5), g.FLOOR); assert.equal(g.equipment.pickaxe.durability, 24);
 });
 
-test('Silver has Iron mining strength and deals 45 to Ghosts and Grave Diggers, 30 to others', () => {
+test('Silver has Iron mining strength, and its Ghost bonus applies on top of Slashing weaknesses', () => {
   const { game: g } = newToolRun(); g.enterLevel('stage8'); suppressNewEnemySpawns(g.level);
   g.equipment.pickaxe = g.makeTool('silver', 'pickaxe'); assert.equal(g.pickaxeHits(g.TILES[g.IRON]), 2);
   g.equipment.sword = g.makeTool('silver', 'sword'); g.selectTool('sword');
@@ -6297,7 +6304,8 @@ test('Silver has Iron mining strength and deals 45 to Ghosts and Grave Diggers, 
   const ghost = g.makeGhost(g.player.x + 45, g.player.y), digger = g.makeGraveDigger(g.player.x + 48, g.player.y, 0);
   const slime = g.makeSlime(g.player.x + 50, g.player.y); g.ghosts.push(ghost); g.graveDiggers.push(digger); g.slimes.push(slime);
   g.pointer.inside = true; g.pointer.x = 700; g.pointer.y = 400; g.swing();
-  assert.equal(ghost.hp, 175 - 45); assert.equal(digger.hp, 210 - 45); assert.equal(slime.hp, 60 - 30);
+  assert.equal(ghost.hp, 175 - 90); assert.equal(digger.hp, 210 - 90); // 30 x 1.5 (Silver) x 2 (weak)
+  assert.ok(slime.dead || slime.hp <= 0, 'a slime is weak to Slashing and takes 60');
   assert.equal(g.equipment.sword.durability, 59, 'one multi-target attack is one use');
 });
 
@@ -6409,7 +6417,7 @@ test('real inventory controls preserve individual tools when swapping a full bag
   const key = (code) => listeners.keydown[0]({ code, target: { tagName: 'BODY' }, preventDefault: noop });
   key('Minus'); assert.equal(elements['bag-page-label'].textContent, '2/2');
   assert.equal(elements.bag.children.length, 10);
-  assert.match(elements.bag.children[0].title, /Stone Club/);
+  assert.match(elements.bag.children[0].title, /Stone Knife/);
   key('Digit1'); assert.equal(g.state.bagPage, 1, 'number keys no longer select inventory');
   assert.ok(elements.bag.children.every((cell) => !cell.classList.contains('is-selected')));
   key('ShiftLeft'); assert.equal(g.state.mode, 'inventory');
@@ -6457,7 +6465,7 @@ test('Mercury follows its individual sword through equipment swaps; immunities s
   elements.game.dispatch('pointerdown', { clientX: 680, clientY: 400, pointerType: 'mouse' });
   assert.ok(skeleton.poisonTime >= 4 && skeleton.poisonTime <= 8);
   assert.equal(venom.poisonTime, 0); assert.equal(ghost.poisonTime, 0);
-  assert.equal(venom.hp, 315 - 30); assert.equal(ghost.hp, 175 - 45);
+  assert.equal(venom.hp, 315 - 15); assert.equal(ghost.hp, 175 - 90); // silver: venom resists, ghost is weak
   elements['inventory-open'].click(); slot = toolAt(g, 'stoneSword');
   elements['inventory-grid'].children[slot].click(); elements['equip-sword'].click(); elements['inventory-close'].click();
   assert.equal(g.equipment.sword.mercury, false);
@@ -6488,10 +6496,11 @@ test('sword durability is unchanged by misses and spent once on a multi-enemy fi
   const second = g.makeSlime(g.player.x + 45, g.player.y + 8, false);
   g.slimes.push(first, second);
   g.state.cooldown = 0; g.swing();
-  assert.equal(first.hp, first.maxHp - 10); assert.equal(second.hp, second.maxHp - 10);
+  // Stone Knife (10) against Slime's Slashing weakness: 20 per hit.
+  assert.equal(first.hp, first.maxHp - 20); assert.equal(second.hp, second.maxHp - 20);
   assert.equal(g.equipment.sword.durability, 24, 'two hits consume just one use');
   g.equipment.sword.durability = 1; g.state.cooldown = 0; g.swing();
-  assert.equal(first.hp, first.maxHp - 20); assert.equal(second.hp, second.maxHp - 20);
+  assert.equal(first.hp, first.maxHp - 40); assert.equal(second.hp, second.maxHp - 40);
   assert.equal(g.equipment.sword, null, 'the final use hits both targets before breaking');
 });
 
@@ -6501,8 +6510,9 @@ test('an enhanced sword applies its effect even on the final multi-target hit', 
   g.equipment.sword.durability = 1; g.state.mercuryDiscovered = true;
   g.selectTool('sword'); g.camera.x = g.player.x; g.camera.y = g.player.y;
   g.pointer.inside = true; g.pointer.x = 700; g.pointer.y = 400;
-  const a = g.makeSlime(g.player.x + 45, g.player.y - 5, false);
-  const b = g.makeSlime(g.player.x + 45, g.player.y + 5, false);
+  // Large Slimes, so the Iron Mercury hit (60, Slashing weakness) does not kill them and poison can apply.
+  const a = g.makeSlime(g.player.x + 45, g.player.y - 5, false, true);
+  const b = g.makeSlime(g.player.x + 45, g.player.y + 5, false, true);
   g.slimes.push(a, b); g.swing();
   assert.ok(a.poisonTime >= 4 && b.poisonTime >= 4);
   assert.equal(g.equipment.sword, null);
@@ -6526,7 +6536,7 @@ test('attacked Prospectors pursue and fight without treasure, including after re
     g.selectTool('sword'); g.camera.x = g.player.x; g.camera.y = g.player.y;
     g.pointer.inside = true; g.pointer.x = 688; g.pointer.y = 400;
     g.state.cooldown = 0; g.swing();
-    assert.equal(p.hp, p.maxHp - 10); assert.equal(p.provoked, true);
+    assert.equal(p.hp, p.maxHp - 20); assert.equal(p.provoked, true); // Prospectors are weak to Slashing
     assert.equal(g.countItem('gold') + g.countItem('silver'), 0);
     run.step(1); assert.equal(p.chasing, true); assert.equal(g.dynamites.length, 1);
     assert.ok(p.throwCd > 7.9 && p.throwCd <= 8, 'the existing eight-second cooldown remains');
@@ -7227,7 +7237,7 @@ test('mouse and touch can hit an enemy standing in front of an elevator', () => 
     const uses = g.equipment.sword.durability;
     elements.game.dispatch('pointerdown', { pointerType, clientX: 672, clientY: 400 });
     assert.equal(g.state.mode, 'playing', `${pointerType}: fighting takes priority over the lift`);
-    assert.equal(enemy.hp, enemy.maxHp - 10, `${pointerType}: the enemy is hit`);
+    assert.equal(enemy.hp, enemy.maxHp - 20, `${pointerType}: the enemy is hit (Stone Knife, Slime weakness)`);
     assert.equal(g.equipment.sword.durability, uses - 1, 'one hit spends one sword use');
     g.slimes.length = 0;
     elements.game.dispatch('pointerdown', { pointerType, clientX: 672, clientY: 400 });
@@ -7372,25 +7382,25 @@ test('the Obsidian Pickaxe is exactly one hit faster than Titanium on every mine
 
 test('Forge recipes produce only the requested new tools and preserve old serialized keys and renamed labels', () => {
   const { game: g, elements: e } = newToolRun();
-  for (const [key, name] of [['stoneSword','Stone Club'], ['ironSword','Iron Rapier'], ['silverSword','Silver Saber'],
-    ['copperSword','Copper Sword'], ['titaniumSword','Titanium Sword'], ['boneDagger','Bone Dagger'], ['obsidianPickaxe','Obsidian Pickaxe']]) {
+  for (const [key, name] of [['stoneSword','Stone Knife'], ['ironSword','Iron Sword'], ['silverSword','Silver Scimitar'],
+    ['copperSword','Copper Blade'], ['titaniumSword','Titanium Halberd'], ['boneDagger','Bone Dagger'], ['obsidianPickaxe','Obsidian Pickaxe']]) {
     assert.equal(g.ITEMS[key].name, name);
   }
   assert.equal(Object.hasOwn(g.ITEMS, 'bonePickaxe'), false); assert.equal(Object.hasOwn(g.ITEMS, 'obsidianSword'), false);
   assert.equal(g.makeTool('bone', 'pickaxe'), null); assert.equal(g.makeTool('obsidian', 'sword'), null);
   g.addItem('bone', 3); g.addItem('obsidian', 3); g.openStation('forge');
   const rows = e['forge-recipes'].children, obsidian = rows[5], bone = rows[6];
-  assert.equal(obsidian.children.length, 2); assert.equal(bone.children.length, 2);
+  assert.equal(obsidian.children.length, 2); assert.equal(bone.children.length, 4); // Bone has no pickaxe: detail + Smashing, Piercing, Slashing
   assert.match(obsidian.children[0].children[2].textContent, /one fewer hit than Titanium/i);
   assert.match(bone.children[0].children[2].textContent, /two Iron-strength hits for one use/i);
   assert.equal(obsidian.children[1].attributes['aria-label'], 'Craft Obsidian Pickaxe');
-  assert.equal(bone.children[1].attributes['aria-label'], 'Craft Bone Dagger');
+  assert.equal(bone.children[3].attributes['aria-label'], 'Craft Bone Dagger');
   assert.equal(rows[0].children[2].attributes['aria-label'], 'Craft Stone Club');
-  assert.equal(rows[2].children[2].attributes['aria-label'], 'Craft Iron Rapier');
-  assert.equal(rows[3].children[2].attributes['aria-label'], 'Craft Silver Saber');
+  assert.equal(rows[2].children[2].attributes['aria-label'], 'Craft Iron Sledge');
+  assert.equal(rows[3].children[2].attributes['aria-label'], 'Craft Silver Baton');
   assert.equal(g.craftTool('bone', 'pickaxe'), false); assert.equal(g.craftTool('obsidian', 'sword'), false);
   assert.equal(g.countItem('bone'), 3); assert.equal(g.countItem('obsidian'), 3);
-  obsidian.children[1].click(); bone.children[1].click();
+  obsidian.children[1].click(); bone.children[3].click();
   assert.equal(g.countItem('bone'), 0); assert.equal(g.countItem('obsidian'), 0);
   assert.equal(g.countItem('boneDagger'), 1); assert.equal(g.countItem('obsidianPickaxe'), 1);
   assert.match(e['forge-hint'].textContent, /Bone Dagger/);
@@ -7421,15 +7431,16 @@ test('Bone Dagger deals two Iron-strength hits for one use on mouse, touch and S
   g.equipment.sword = g.makeTool('bone', 'sword'); g.selectTool('sword');
   const x = 685, y = 400;
   g.state.cooldown = 0; e.game.dispatch('pointerdown', { pointerType: 'mouse', clientX: x, clientY: y });
-  assert.equal(enemy.hp, 360); assert.equal(g.equipment.sword.durability, 54);
+  assert.equal(enemy.hp, 300); assert.equal(g.equipment.sword.durability, 54);
   g.state.cooldown = 0; e.game.dispatch('pointerdown', { pointerType: 'touch', clientX: x, clientY: y });
-  assert.equal(enemy.hp, 300); assert.equal(g.equipment.sword.durability, 53);
+  assert.equal(enemy.hp, 180); assert.equal(g.equipment.sword.durability, 53);
   g.state.cooldown = 0; run.listeners.keydown[0]({ code: 'Space', target: { tagName: 'BODY' }, preventDefault: noop });
-  assert.equal(enemy.hp, 240); assert.equal(g.equipment.sword.durability, 52);
+  assert.equal(enemy.hp, 60); assert.equal(g.equipment.sword.durability, 52);
   g.pointer.x = 590; g.pointer.y = 400; g.state.cooldown = 0; g.swing();
-  assert.equal(enemy.hp, 240); assert.equal(g.equipment.sword.durability, 52, 'misses cost nothing');
+  assert.equal(enemy.hp, 60); assert.equal(g.equipment.sword.durability, 52, 'misses cost nothing');
+  enemy.hp = enemy.maxHp;
   g.equipment.sword = g.makeTool('iron', 'sword'); g.pointer.x = x; g.state.cooldown = 0; g.swing();
-  assert.equal(enemy.hp, 210); assert.equal(g.equipment.sword.durability, 54, 'Iron still hits once');
+  assert.equal(enemy.hp, enemy.maxHp - 60); assert.equal(g.equipment.sword.durability, 54, 'Iron still hits once');
 });
 
 test('Bone Dagger spends one use for multiple targets, respects poison and Void bonuses, and breaks on its 55th hit', () => {
@@ -7440,13 +7451,13 @@ test('Bone Dagger spends one use for multiple targets, respects poison and Void 
   g.prospectors.push(p); g.ghosts.push(ghost); g.equipment.sword = g.makeTool('bone', 'sword', true);
   g.state.mercuryDiscovered = true; g.state.voidPowerTime = 1;
   g.pointer.inside = true; g.pointer.x = 685; g.pointer.y = 400; g.selectTool('sword'); g.state.cooldown = 0; g.swing();
-  assert.equal(p.hp, 420 - 90); assert.equal(ghost.hp, 175 - 90);
+  assert.equal(p.hp, 420 - 180); assert.ok(ghost.dead, 'two Void strikes of 90 finish the weak Ghost');
   assert.ok(p.poisonTime >= 4 && p.poisonTime <= 8); assert.equal(ghost.poisonTime, 0);
   assert.equal(g.equipment.sword.durability, 64, 'both strikes and both targets cost one enhanced use');
   g.ghosts.length = 0; g.state.voidPowerTime = 0; p.hp = p.maxHp = 100000;
   g.equipment.sword = g.makeTool('bone', 'sword');
   for (let i = 0; i < 55; i++) { g.state.cooldown = 0; g.swing(); }
-  assert.equal(p.hp, 100000 - 55 * 60); assert.equal(g.equipment.sword, null);
+  assert.equal(p.hp, 100000 - 55 * 120); assert.equal(g.equipment.sword, null); // 2 strikes x 60 per use
 });
 
 for (const variant of ['active', 'inactive', 'opened']) {
@@ -7459,12 +7470,12 @@ for (const variant of ['active', 'inactive', 'opened']) {
     const at = 43 * 82 + 73;
     if (variant === 'opened') expected.areas.stage13.tiles[at] = expected.areas.stage13.originalTiles[at] = g.STAIRS_DOWN;
     assert.deepEqual(now, expected, 'only new empty resources, version and an already-mined exit can change');
-    assert.equal(g.ITEMS[old.equipment.sword.item].name, 'Iron Rapier');
-    assert.equal(g.ITEMS[old.inventory.find((cell) => cell?.item === 'stoneSword').item].name, 'Stone Club');
-    assert.equal(g.ITEMS[old.inventory.find((cell) => cell?.item === 'silverSword').item].name, 'Silver Saber');
-    assert.match(run.elements.bag.children[0].title, /Stone Club/);
-    assert.match(run.elements.bag.children[1].title, /Silver Saber/);
-    assert.match(run.elements['equip-sword'].textContent, /Iron Rapier/);
+    assert.equal(g.ITEMS[old.equipment.sword.item].name, 'Iron Sword');
+    assert.equal(g.ITEMS[old.inventory.find((cell) => cell?.item === 'stoneSword').item].name, 'Stone Knife');
+    assert.equal(g.ITEMS[old.inventory.find((cell) => cell?.item === 'silverSword').item].name, 'Silver Scimitar');
+    assert.match(run.elements.bag.children[0].title, /Stone Knife/);
+    assert.match(run.elements.bag.children[1].title, /Silver Scimitar/);
+    assert.match(run.elements['equip-sword'].textContent, /Iron Sword/);
     if (variant !== 'opened') {
       assert.equal(g.levels.stage13.tiles[at], g.GOLD); assert.equal(g.levels.stage13.damage.get('73,43'), 1);
     } else {
