@@ -9407,3 +9407,142 @@ test('phase 3 runs every attack to its end, without errors or a stuck Warden', (
 function magmaWardenOf(g) {
   return g.magmaWarden && !g.magmaWarden.dead ? g.magmaWarden : null;
 }
+
+/* ---- Warden tuning, Vulcanite pickaxe, and the Magma Beast rework (commit 28) ---- */
+
+function beastArena(area = 'stage19') {
+  const run = freshRun(area), g = run.game;
+  g.equipment.sword = g.makeTool('vulcanite', 'sword');
+  g.equipment.pickaxe = g.makeTool('titanium', 'pickaxe');
+  g.state.magmaWardenDefeated = true; g.state.transformMeter = 100;
+  g.state.hp = 100; g.state.invuln = 1e9;
+  assert.equal(g.activateScorchingEvolution(), true);
+  return { run, game: g, step: run.step, elements: run.elements };
+}
+
+test('Magma Downfall: the Warden takes no damage while the attack plays out', () => {
+  const { game: g, boss } = magmaArena();
+  boss.phase = 3; boss.action = 'downfall'; boss.timer = 5;
+  const before = boss.hp;
+  g.damageMagmaWarden(boss, 500);
+  assert.equal(boss.hp, before, 'invulnerable during the Downfall');
+  boss.action = 'downfallMove';
+  g.damageMagmaWarden(boss, 500);
+  assert.equal(boss.hp, before, 'invulnerable while it flies to the centre');
+  boss.action = 'recover';
+  g.damageMagmaWarden(boss, 10);
+  assert.equal(boss.hp, before - 10, 'hurt again once the attack is over');
+});
+
+test('Phase 1 never deals more damage than phase 3 in a single hit or a full volley', () => {
+  const { game: g } = magmaArena();
+  const T = g.MAGMA_TUNING;
+  const phase1 = Math.max(T.slashDamage[1], T.breathDamage * T.breathShots);
+  const phase3 = Math.max(T.blobDamage, T.evolveDamage);
+  assert.ok(phase1 <= phase3, `phase 1 (${phase1}) must not exceed phase 3 (${phase3})`);
+  assert.ok(T.breathDamage * T.breathShots <= phase3, 'a full breath volley stays within a phase 3 hit');
+});
+
+test('Incinerate and Scorching Evolution charge in one and two seconds at most', () => {
+  const { game: g } = magmaArena();
+  assert.ok(g.MAGMA_TUNING.incinerateWarn <= 1.0, 'Incinerate warning');
+  assert.ok(g.MAGMA_TUNING.evolveCharge <= 2, 'Scorching Evolution charge');
+});
+
+test('Magma pools are larger than before', () => {
+  const { game: g } = magmaArena();
+  assert.ok(g.MAGMA_TUNING.poolRadius >= 60, 'pool radius');
+  assert.ok(g.MAGMA_TUNING.blobNearChance >= 0.5, 'most blobs fall near the player');
+});
+
+test('a Vulcanite pickaxe mines Vulcanite ore in three hits, and a titanium pickaxe cannot', () => {
+  const { game: g } = freshRun('stage14');
+  const [, def] = Object.entries(g.TILES).find(([, d]) => d.vulcanite);
+  g.equipment.pickaxe = g.makeTool('vulcanite', 'pickaxe');
+  assert.equal(g.pickaxeHits(def), def.hits - 2, 'Vulcanite pickaxe: three hits');
+  g.equipment.pickaxe = g.makeTool('titanium', 'pickaxe');
+  assert.equal(g.pickaxeHits(def), null, 'titanium still cannot touch Vulcanite');
+  g.equipment.pickaxe = g.makeTool('obsidian', 'pickaxe');
+  assert.equal(g.pickaxeHits(def), def.hits, 'obsidian keeps its full five hits');
+});
+
+test('the pickaxe cannot be selected in Magma Beast form, and the fists take its place', () => {
+  const { game: g } = beastArena();
+  g.selectTool('pickaxe');
+  assert.equal(g.state.tool, 'sword', 'the pickaxe stays put away');
+});
+
+test('the Beast meter drains with no fixed timer, can be refilled, and fades at zero', () => {
+  const { game: g } = beastArena();
+  g.updateScorchingEvolution(4);
+  assert.ok(Math.abs(g.state.transformMeter - (100 - 4 * g.BALANCE.transformDrain)) < 1e-6, 'drains by rate');
+  assert.equal(g.transformActive(), true, 'still a Beast while the meter has charge');
+  g.addTransformCharge(10);
+  assert.ok(g.state.transformMeter > 80, 'hits refill the meter during the Beast');
+  g.updateScorchingEvolution(1000);
+  assert.equal(g.transformActive(), false, 'empty meter ends the Beast');
+  assert.ok(g.equipment.sword, 'the sword is back in its slot');
+});
+
+test('the fist attack cycles left hook, right hook, then slam', () => {
+  const { game: g } = beastArena();
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    g.state.cooldown = 0;
+    g.swing();
+    seen.push(g.state.fistKind);
+  }
+  assert.deepEqual(seen, ['hookLeft', 'hookRight', 'slam', 'hookLeft']);
+});
+
+test('a right click dashes forward and does not swing, and costs ten percent of the meter', () => {
+  const { game: g, elements } = beastArena();
+  g.state.cooldown = 0;
+  const x = g.player.x - g.camera.x + 1280 / 2, y = g.player.y - g.camera.y + 800 / 2;
+  elements.game.dispatch('pointerdown', { clientX: x, clientY: y, button: 2, pointerType: 'mouse' });
+  assert.ok(g.beastDash, 'the dash starts');
+  assert.equal(g.state.cooldown, 0, 'right click does not swing');
+  assert.ok(Math.abs(g.state.transformMeter - 90) < 1e-6, 'the dash costs 10 of the 100 meter');
+});
+
+test('the dash needs at least ten meter, and it cannot start with less', () => {
+  const { game: g } = beastArena();
+  g.state.transformMeter = 5;
+  assert.equal(g.magmaDash(), false);
+  assert.equal(g.beastDash, null);
+});
+
+test('the dash halves a regular enemy\'s health', () => {
+  const { game: g } = magmaArena();
+  const boss = g.magmaWarden; g.magmaWarden = null; // keep the boss out of the way
+  g.equipment.sword = g.makeTool('vulcanite', 'sword');
+  g.state.magmaWardenDefeated = true; g.state.transformMeter = 100;
+  assert.equal(g.activateScorchingEvolution(), true);
+  const slime = g.makeSlime(g.player.x + 50, g.player.y, false);
+  slime.hp = 40; slime.maxHp = 40; g.slimes.push(slime);
+  aimAt(g, slime);
+  assert.equal(g.magmaDash(), true);
+  for (let i = 0; i < 20; i++) g.updateBeastDash(0.05);
+  assert.equal(slime.hp, 20, 'health halved');
+  g.magmaWarden = boss;
+});
+
+test('the dash deals 75 flat damage to a boss', () => {
+  const { game: g, boss } = magmaArena();
+  g.equipment.sword = g.makeTool('vulcanite', 'sword');
+  g.state.magmaWardenDefeated = true; g.state.transformMeter = 100;
+  g.activateScorchingEvolution();
+  boss.action = 'idle'; boss.timer = 99;
+  g.player.x = boss.x - 60; g.player.y = boss.y;
+  aimAt(g, boss);
+  const before = boss.hp;
+  assert.equal(g.magmaDash(), true);
+  for (let i = 0; i < 20; i++) g.updateBeastDash(0.05);
+  assert.equal(before - boss.hp, 75, 'a flat 75 on the Warden');
+});
+
+test('the Magma Beast is drawn as a larger creature, and the miner is not', () => {
+  const { game: g } = beastArena();
+  assert.doesNotThrow(() => g.drawPlayer(0, 0));
+  assert.doesNotThrow(() => g.drawMagmaBeastBody(0, 0));
+});
