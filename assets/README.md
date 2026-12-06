@@ -14,3 +14,9 @@ broken-image icon.
 
 To use a different filename or format, change the matching `src` in
 `index.html` (`#home-logo` or `#home-shot`).
+
+## Cropping rule
+
+New photos for the What's New card are cropped to the card's ratio, 365 : 271
+(the same ratio as 404 : 300). Crop to that ratio first, and ask which part of
+the picture must stay in frame before cropping.
