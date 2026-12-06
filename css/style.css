@@ -1327,7 +1327,7 @@ kbd {
   display: grid;
   place-items: center;
   margin: 0 0 12px;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 365 / 271; /* matches assets/screenshot.png */
   overflow: hidden;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.10);
