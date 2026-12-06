@@ -1,6 +1,6 @@
 # Weapon class matchups
 
-Weapon classes: **Slashing** (current sword mechanics), **Smashing** (area in front, slow, more damage), **Piercing** (forward thrust, low damage, fast cooldown).
+Weapon classes: **Slashing** (current sword mechanics, 0.36 s cooldown), **Smashing** (area in front, +5 damage and durability, double cooldown: 0.72 s), **Piercing** (forward thrust, −5 damage and durability, half cooldown: 0.18 s). Each class has its own held-weapon sprite and inventory icon: a blade, a hammer head, and a spear.
 
 | Enemy | Weak to | Resistant to |
 | --- | --- | --- |

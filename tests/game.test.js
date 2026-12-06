@@ -48,7 +48,8 @@ class Element {
   }
   set className(value) { this.classList.values = new Set(value.split(/\s+/).filter(Boolean)); }
   get className() { return [...this.classList.values].join(' '); }
-  set innerHTML(value) { if (!value) this.children = []; }
+  set innerHTML(value) { this.markup = value || ''; if (!value) this.children = []; }
+  get innerHTML() { return this.markup || ''; }
   appendChild(child) { this.children.push(child); return child; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   removeAttribute(name) { delete this.attributes[name]; }
@@ -9632,4 +9633,28 @@ test('a serpent killed in Volcanic Central does not appear in another stage', ()
   g.damageSerpent(g.level.serpents[0], 100000);
   g.enterLevel('stage17');
   assert.equal((g.level.serpents || []).length, 0, 'no serpents on another stage');
+});
+
+test('weapon classes have their own cooldowns and distinct inventory icons', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.camera.x = g.player.x; g.camera.y = g.player.y; g.pointer.inside = true; g.pointer.x = 700; g.pointer.y = 400;
+  g.selectTool('sword');
+  const base = g.BALANCE.swordCooldown;
+  assert.equal(base, 0.36, 'the original sword cooldown');
+  // Slashing keeps the original cooldown; Smashing takes double; Piercing takes half.
+  for (const [cls, expected] of [['slashing', base], ['smashing', base * 2], ['piercing', base / 2]]) {
+    g.equipment.sword = g.makeTool('iron', 'sword', false, cls);
+    g.state.cooldown = 0; g.swing();
+    assert.equal(g.state.cooldown, expected, `${cls} cooldown`);
+  }
+  // Each class crafts into its own inventory icon.
+  g.addItem('ironIngot', 9); g.openStation('forge');
+  for (const cls of ['slashing', 'smashing', 'piercing']) assert.equal(g.craftTool('iron', 'sword', cls), true);
+  g.closeStation(); g.openInventory();
+  const icons = new Set(e.bag.children.map((slot) => slot.children[1].innerHTML).filter((html) => html));
+  assert.equal(icons.size, 3, 'three different icons, one per weapon class');
+  const markup = [...icons].join('\n');
+  assert.match(markup, /M5 19 L19 5/, 'Slashing blade icon');
+  assert.match(markup, /rotate\(45 16 6\.5\)/, 'Smashing hammer icon');
+  assert.match(markup, /M12 2 L15\.5 8/, 'Piercing spear icon');
 });

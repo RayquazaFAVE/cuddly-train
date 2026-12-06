@@ -193,10 +193,12 @@
   // Weapon classes. Slashing is the base: its damage and durability are the material's.
   // Smashing adds 5 to both and swings slowly; Piercing takes 5 from both and swings fast.
   const WEAPON_CLASSES = {
-    slashing: { label: 'Slashing', cooldown: 1, damage: 0, uses: 0 },
-    smashing: { label: 'Smashing', cooldown: 2, damage: 5, uses: 5 },
-    piercing: { label: 'Piercing', cooldown: 0.5, damage: -5, uses: -5 },
+    // Cooldown is a multiple of the sword's base swing cooldown (BALANCE.swordCooldown).
+    slashing: { label: 'Slashing', cooldownScale: 1, damage: 0, uses: 0 },
+    smashing: { label: 'Smashing', cooldownScale: 2, damage: 5, uses: 5 },
+    piercing: { label: 'Piercing', cooldownScale: 0.5, damage: -5, uses: -5 },
   };
+  function weaponCooldown(weaponClass) { return BALANCE.swordCooldown * WEAPON_CLASSES[weaponClass].cooldownScale; }
   const FORGE_OPTIONS = ['pickaxe', 'smashing', 'piercing', 'slashing'];
   function forgeOptionSpec(option) { return option === 'pickaxe' ? ['pickaxe', 'slashing'] : ['sword', option]; }
   function weaponClassOf(tool) { return (tool && ITEMS[tool.item].weaponClass) || 'slashing'; }
@@ -304,6 +306,7 @@
     enemyPoisonDamageFraction: 0.05, enemyPoisonSpeedMultiplier: 0.75,
     playerPoisonDuration: 10, playerPoisonTileDamage: 5,
     pickaxeReach: 2.2 * TS,
+    swordCooldown: 0.36, // Slashing; Smashing takes double and Piercing half
     pickaxeCooldown: 0.3,
     swordRange: 72,
     swordArc: 1.15, // radians either side of the aim direction
@@ -2316,6 +2319,18 @@
     return { slot, gem, icon, count };
   }
 
+  // Inventory icons, one per weapon class. Static markup only; colour comes from the slot's --tool-color.
+  const WEAPON_ICON_PATHS = {
+    slashing: '<path d="M5 19 L19 5" /><path d="M4 12 L12 20" />',
+    smashing: '<path d="M7 17 L13 11" /><rect x="11" y="3" width="10" height="7" rx="1.5" transform="rotate(45 16 6.5)" />',
+    piercing: '<path d="M12 2 L15.5 8 L8.5 8 Z" fill="currentColor" /><path d="M12 8 L12 22" />',
+  };
+  function toolIconMarkup(def) {
+    if (def.kind === 'pickaxe') return '⛏';
+    const paths = WEAPON_ICON_PATHS[def.weaponClass || 'slashing'];
+    return `<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  }
+
   function paintSlot(cell, item) {
     const def = item && ITEMS[item.item];
     cell.slot.classList.toggle('has-item', !!def);
@@ -2327,7 +2342,7 @@
     if (def) {
       cell.gem.style.setProperty('--gem', def.color);
       cell.icon.style.setProperty('--tool-color', def.color);
-      cell.icon.textContent = def.isTool ? (def.kind === 'pickaxe' ? '⛏' : '⚔') : '';
+      cell.icon.innerHTML = def.isTool ? toolIconMarkup(def) : '';
       cell.count.textContent = def.isTool ? String(item.durability) : item.count > 1 ? String(item.count) : '';
       cell.slot.title = def.isTool ? toolLabel(item) : `${def.name} ×${item.count}`;
     } else {
@@ -3412,7 +3427,7 @@
       state.swingDir = aimAngle();
       hitTile();
     } else {
-      state.cooldown = WEAPON_CLASSES[weaponClassOf(equipment.sword)].cooldown;
+      state.cooldown = weaponCooldown(weaponClassOf(equipment.sword));
       state.swingDir = aimAngle();
       Sound.swing();
       // A dagger activation consists of two complete strikes, but the pair
@@ -9080,6 +9095,18 @@
     ctx.rotate(player.aim + Math.PI / 2);
     if (!equipment[state.tool]) {
       // Empty hands.
+    } else if (state.tool === 'sword' && weaponClassOf(equipment.sword) === 'smashing') {
+      // Hammer: a short haft capped by a heavy head.
+      ctx.strokeStyle = '#8a6a44'; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(0, -15); ctx.stroke();
+      ctx.fillStyle = ITEMS[equipment.sword.item].color; ctx.strokeStyle = 'rgba(20, 14, 8, 0.85)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.rect(-6.5, -23, 13, 10); ctx.fill(); ctx.stroke();
+    } else if (state.tool === 'sword' && weaponClassOf(equipment.sword) === 'piercing') {
+      // Spear: a long, slim shaft ending in a point.
+      ctx.strokeStyle = '#8a6a44'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(0, -24); ctx.stroke();
+      ctx.fillStyle = ITEMS[equipment.sword.item].color; ctx.strokeStyle = 'rgba(20, 14, 8, 0.85)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(0, -31); ctx.lineTo(-3.4, -23); ctx.lineTo(3.4, -23); ctx.closePath(); ctx.fill(); ctx.stroke();
     } else if (state.tool === 'sword') {
       const material = ITEMS[equipment.sword.item].material;
       ctx.strokeStyle = ITEMS[equipment.sword.item].color;
@@ -9140,7 +9167,7 @@
   function drawSwing(ox, oy) {
     if (state.cooldown <= 0) return;
     if (transformActive()) { drawFistSwing(ox, oy); return; }
-    const total = state.tool === 'pickaxe' ? BALANCE.pickaxeCooldown : WEAPON_CLASSES[weaponClassOf(equipment.sword)].cooldown;
+    const total = state.tool === 'pickaxe' ? BALANCE.pickaxeCooldown : weaponCooldown(weaponClassOf(equipment.sword));
     const t = 1 - state.cooldown / total;
     if (state.tool === 'sword' && weaponClassOf(equipment.sword) !== 'slashing') {
       drawSmashOrThrust(ox, oy, weaponClassOf(equipment.sword), t);
