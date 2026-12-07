@@ -303,7 +303,7 @@
   const DLC_STORE_KEY = 'cuddly-train.dlc.v1';
   const DLC_MAX_FILE = 4096;
   const DLC_KEY_ID = 'test-2026';
-  const DLC_TEST_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+m6QtwDAOlNMt0hrES4K8qzaZstNuhpoZG4iOyGmg2Y+hmdhT+HuVINfZ4RDO3EvNRNNXSsbbLFt1AoMmdKN+A==';
+  const DLC_TEST_PUBLIC_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2mYevIPLXegHigA+TeStCsM+Z25LC8a/DvBMpExTsiBoioimqS6ob3wWoKHbMyF7Ythcj7dZ8Or+luS9xKxBjw==';
   const DLC_PUBLIC_KEYS = [{ id: DLC_KEY_ID, spki: DLC_TEST_PUBLIC_KEY }];
 
   function dlcCatalogEntry(id) { return Object.hasOwn(DLC_CATALOG, id) ? DLC_CATALOG[id] : null; }
