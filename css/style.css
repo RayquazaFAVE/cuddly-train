@@ -1178,13 +1178,6 @@ kbd {
 .inventory-actions .is-hidden { display: none; }
 .inventory-actions button:disabled { opacity: .42; cursor: not-allowed; }
 .inventory-danger { border-color: #a45e5e; color: #ffd4cf; }
-.forge-recipes { display: grid; gap: 5px; margin: 12px 0; }
-.forge-recipe { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 7px; padding: 6px 8px; border: 1px solid #394450; border-radius: 8px; background: rgba(17, 23, 31, .62); }
-.forge-recipe.is-single { grid-template-columns: 1fr auto; }
-.forge-recipe strong { display: block; color: #f5e1bb; font-size: 12px; }
-.forge-recipe small { display: block; color: #a7b4bd; font-size: 10px; }
-.forge-recipe .coin-action { padding: 6px 8px; font-size: 11px; }
-.forge-recipe .coin-action:disabled { opacity: .4; cursor: not-allowed; }
 @media (max-width: 500px) {
   .bag-wrap { gap: 2px; }
   .bag-control { min-width: 25px; min-height: 30px; font-size: 10px; padding: 2px; }
@@ -1704,3 +1697,21 @@ kbd {
 /* DLC rows in the profile and pause menus */
 .dlc-rows { display: grid; gap: 6px; margin: 8px 0; }
 .dlc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
+
+/* Forge: place materials, choose a tool, then FORGE */
+.forge-step { margin: 10px 0; }
+.forge-step-label { display: block; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: #f5e1bb; text-transform: uppercase; margin-bottom: 6px; }
+.forge-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+.forge-slot { min-height: 46px; border: 2px dashed #5b6772; border-radius: 8px; background: #20262d; color: #a7b4bd; font: inherit; font-size: 12px; cursor: pointer; }
+.forge-slot.is-filled { border-style: solid; border-color: #ffb347; color: #f5e1bb; }
+.forge-slot:disabled { cursor: default; }
+.forge-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.forge-choice.is-selected { outline: 2px solid #ffb347; }
+.forge-note { flex-basis: 100%; color: #a7b4bd; font-size: 11px; }
+.forge-choice:disabled { opacity: .4; cursor: not-allowed; }
+.forge-go { width: 100%; margin-top: 6px; }
+.forge-go:disabled { opacity: .4; cursor: not-allowed; }
+.forge-job { text-align: center; }
+.forge-canvas { display: block; width: 100%; max-width: 320px; height: auto; margin: 6px auto; border-radius: 8px; border: 1px solid #394450; background: #1f252c; touch-action: none; cursor: crosshair; }
+.forge-job-actions { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+

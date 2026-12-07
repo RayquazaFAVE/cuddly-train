@@ -378,8 +378,7 @@ test('the Forge crafts Copper tools using liquid Copper', () => {
   const { game, elements } = createGame();
   assert.equal(game.pickaxeHits(game.TILES[game.COPPER]), 2);
   game.addItem('ingot', 6); game.openStation('forge');
-  const row = elements['forge-recipes'].children[1];
-  row.children[1].click(); row.children[4].click();
+  forgeMake(game, 'ingot', 'pickaxe'); forgeMake(game, 'ingot', 'slashing');
   assert.equal(game.countItem('ingot'), 0);
   equipCrafted(game, 'copperPickaxe'); equipCrafted(game, 'copperSword');
   assert.equal(game.pickaxeHits(game.TILES[game.COPPER]), 1);
@@ -6232,7 +6231,7 @@ test('the six stored Stone make one Stone Pickaxe and one Stone Knife, equipped 
   const { game: g, elements, listeners } = newToolRun();
   g.openStation('storage'); assert.equal(g.withdrawFromStorage('stone', 6), 6); g.closeStation();
   g.openStation('forge');
-  const row = elements['forge-recipes'].children[0]; row.children[1].click(); row.children[4].click();
+  forgeMake(g, 'stone', 'pickaxe'); forgeMake(g, 'stone', 'slashing');
   assert.equal(g.countItem('stone'), 0); assert.equal(g.storage.stone, 0);
   assert.equal(g.countItem('stonePickaxe'), 1); assert.equal(g.countItem('stoneSword'), 1);
   assert.equal(g.equipment.pickaxe, null); g.closeStation();
@@ -7392,19 +7391,22 @@ test('Forge recipes produce only the requested new tools and preserve old serial
   }
   assert.equal(Object.hasOwn(g.ITEMS, 'bonePickaxe'), false); assert.equal(Object.hasOwn(g.ITEMS, 'obsidianSword'), false);
   assert.equal(g.makeTool('bone', 'pickaxe'), null); assert.equal(g.makeTool('obsidian', 'sword'), null);
-  g.addItem('bone', 3); g.addItem('obsidian', 3); g.openStation('forge');
-  const rows = e['forge-recipes'].children, obsidian = rows[5], bone = rows[6];
-  assert.equal(obsidian.children.length, 2); assert.equal(bone.children.length, 4); // Bone has no pickaxe: detail + Smashing, Piercing, Slashing
-  assert.match(obsidian.children[0].children[2].textContent, /one fewer hit than Titanium/i);
-  assert.match(bone.children[0].children[2].textContent, /two Iron-strength hits for one use/i);
-  assert.equal(obsidian.children[1].attributes['aria-label'], 'Craft Obsidian Pickaxe');
-  assert.equal(bone.children[3].attributes['aria-label'], 'Craft Bone Dagger');
-  assert.equal(rows[0].children[2].attributes['aria-label'], 'Craft Stone Club');
-  assert.equal(rows[2].children[2].attributes['aria-label'], 'Craft Iron Sledge');
-  assert.equal(rows[3].children[2].attributes['aria-label'], 'Craft Silver Baton');
+  g.addItem('bone', 3); g.addItem('obsidian', 3); g.addItem('stone', 3); g.addItem('ironIngot', 3); g.addItem('liquidSilver', 3);
+  // Obsidian makes only a pickaxe; Bone has no pickaxe. Bone's note is its description.
+  assert.deepEqual(forgeToolNames(g, e, 'obsidian'), ['Obsidian Pickaxe']);
+  assert.deepEqual(forgeToolNames(g, e, 'bone'), ['Bone Mace', 'Bone Stiletto', 'Bone Dagger']);
+  g.openStation('forge'); for (let i = 0; i < 3; i++) g.placeForgeItem('bone');
+  assert.match(e['forge-tools'].children.find((child) => child.tagName === 'SMALL').textContent, /two Iron-strength hits for one use/i);
+  g.closeStation();
+  g.openStation('forge'); for (let i = 0; i < 3; i++) g.placeForgeItem('obsidian');
+  assert.match(e['forge-tools'].children.find((child) => child.tagName === 'SMALL').textContent, /one fewer hit than Titanium/i);
+  g.closeStation();
+  for (const [item, label] of [['stone', 'Stone Club'], ['ironIngot', 'Iron Sledge'], ['liquidSilver', 'Silver Baton']]) {
+    assert.ok(forgeToolNames(g, e, item).includes(label), label);
+  }
   assert.equal(g.craftTool('bone', 'pickaxe'), false); assert.equal(g.craftTool('obsidian', 'sword'), false);
   assert.equal(g.countItem('bone'), 3); assert.equal(g.countItem('obsidian'), 3);
-  obsidian.children[1].click(); bone.children[3].click();
+  forgeMake(g, 'obsidian', 'pickaxe'); forgeMake(g, 'bone', 'slashing');
   assert.equal(g.countItem('bone'), 0); assert.equal(g.countItem('obsidian'), 0);
   assert.equal(g.countItem('boneDagger'), 1); assert.equal(g.countItem('obsidianPickaxe'), 1);
   assert.match(e['forge-hint'].textContent, /Bone Dagger/);
@@ -9815,4 +9817,143 @@ test('a save with no DLCs records none and loads anywhere', async () => {
   const elsewhere = createGame({ autoStart: false, dlcKey: key.spki, storage });
   elsewhere.game.createAccount('Digger', 'goldpickle', 'goldpickle');
   elsewhere.game.loadSaveText(run.game.createSaveText());
+});
+
+// ------------------------------------------------------------------ forge
+// Forge flow: three matching materials in the slots, a tool, then FORGE.
+function forgeMake(game, item, option) {
+  game.openStation('forge');
+  for (let i = 0; i < 3; i++) assert.equal(game.placeForgeItem(item), true);
+  assert.equal(game.selectForgeTool(option), true);
+  assert.equal(game.startForgeJob(), true);
+  forgeFinishJob(game);
+}
+
+// Finishes the current job the way a player would: carve the whole line, or pour into the band.
+function forgeFinishJob(game) {
+  if (game.forgeBench.job.family === 'stone') game.forgeSamplePoints.forEach(([x, y]) => game.forgeCarveAt(x, y));
+  else { game.forgePourStart(); game.forgeStep(1.4); game.forgePourRelease(); }
+}
+
+function forgeToolNames(game, elements, item) {
+  game.openStation('forge');
+  for (let i = 0; i < 3; i++) assert.equal(game.placeForgeItem(item), true);
+  const names = elements['forge-tools'].children.filter((child) => child.tagName === 'BUTTON').map((child) => child.textContent);
+  game.closeStation();
+  return names;
+}
+
+function bagHasNamed(game, name) {
+  return game.inventory.some((cell) => cell && game.ITEMS[cell.item].name === name);
+}
+
+test('the forge holds three matching materials and offers only tools they can make', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.addItem('ironIngot', 4); g.addItem('bone', 3); g.openStation('forge');
+  assert.equal(g.placeForgeItem('bone'), true);
+  assert.equal(g.countItem('bone'), 2, 'a placed item leaves the bag');
+  assert.equal(g.placeForgeItem('ironIngot'), false, 'a second material family is refused');
+  assert.equal(g.placeForgeItem('bone'), true);
+  assert.equal(g.placeForgeItem('bone'), true);
+  assert.equal(g.placeForgeItem('bone'), false, 'only three slots');
+  assert.equal(g.countItem('bone'), 0);
+  assert.equal(e['forge-go'].disabled, true, 'FORGE waits for a tool');
+  assert.equal(g.selectForgeTool('pickaxe'), false, 'bone makes no pickaxe');
+  assert.equal(g.selectForgeTool('piercing'), true);
+  assert.equal(e['forge-go'].disabled, false);
+  const iron = e['forge-materials'].children.find((child) => child.textContent.includes(g.ITEMS.ironIngot.name));
+  assert.equal(iron.disabled, true, 'other families are blocked while bone is placed');
+  g.closeStation();
+  assert.equal(g.countItem('bone'), 3, 'closing the forge returns the materials');
+});
+
+test('a stone tool is carved along the dotted line and uses up its stone', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.addItem('darkstone', 2); g.addItem('stone', 1); g.openStation('forge');
+  g.placeForgeItem('darkstone'); g.placeForgeItem('darkstone'); g.placeForgeItem('stone');
+  assert.equal(g.selectForgeTool('smashing'), true);
+  assert.equal(g.startForgeJob(), true);
+  assert.equal(e['forge-place'].classList.contains('is-hidden'), true);
+  assert.equal(e['forge-job'].classList.contains('is-hidden'), false);
+  assert.equal(g.forgeCarveAt(10, 190), false, 'far from the line does nothing');
+  const points = g.forgeSamplePoints;
+  points.slice(0, Math.floor(points.length / 3)).forEach(([x, y]) => g.forgeCarveAt(x, y));
+  assert.ok(g.forgeBench.job, 'part of the line is not enough');
+  forgeFinishJob(g);
+  assert.equal(g.forgeBench.job, null);
+  assert.equal(bagHasNamed(g, 'Stone Club'), true);
+  assert.equal(g.countItem('darkstone'), 0);
+  assert.equal(g.countItem('stone'), 0);
+});
+
+test('a metal tool is poured into the mold and released in the green band', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.addItem('ironIngot', 3); g.openStation('forge');
+  for (let i = 0; i < 3; i++) g.placeForgeItem('ironIngot');
+  g.selectForgeTool('slashing'); g.startForgeJob();
+  assert.match(e['forge-job-hint'].textContent, /Hold on the mold/);
+  g.forgePourStart(); g.forgeStep(0.5); g.forgePourRelease();
+  assert.ok(g.forgeBench.job, 'released too early: the job continues');
+  assert.match(e['forge-job-hint'].textContent, /Not enough/);
+  g.forgePourStart(); g.forgeStep(0.9); g.forgePourRelease();
+  assert.equal(g.forgeBench.job, null);
+  assert.equal(bagHasNamed(g, 'Iron Sword'), true);
+  assert.equal(g.countItem('ironIngot'), 0);
+});
+
+test('overfilling or releasing above the band spills the metal, and the materials go back in the forge', () => {
+  for (const [hold, release] of [[2.5, false], [1.9, true]]) {
+    const { game: g, elements: e } = newToolRun();
+    g.addItem('ironIngot', 3); g.openStation('forge');
+    for (let i = 0; i < 3; i++) g.placeForgeItem('ironIngot');
+    g.selectForgeTool('slashing'); g.startForgeJob();
+    g.forgePourStart(); g.forgeStep(hold);
+    if (release) g.forgePourRelease();
+    assert.equal(g.forgeBench.job, null, 'the job ends');
+    assert.equal(g.forgeBench.items.length, 3, 'the materials are back in the slots');
+    assert.equal(g.countItem('ironIngot'), 0);
+    assert.equal(bagHasNamed(g, 'Iron Sword'), false);
+    assert.match(e['forge-hint'].textContent, /spilled/);
+  }
+});
+
+test('Start over keeps the materials, and Back returns them to the forge', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.addItem('stone', 3); g.openStation('forge');
+  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
+  g.selectForgeTool('piercing'); g.startForgeJob();
+  g.forgeCarveAt(...g.forgeSamplePoints[0]);
+  assert.equal(g.forgeBench.carved.some(Boolean), true);
+  e['forge-reset'].click();
+  assert.equal(g.forgeBench.carved.some(Boolean), false, 'the carving restarts');
+  assert.ok(g.forgeBench.job);
+  assert.equal(g.countItem('stone'), 0, 'the job never spent the materials');
+  e['forge-back'].click();
+  assert.equal(g.forgeBench.job, null);
+  assert.equal(g.forgeBench.items.length, 3, 'Back keeps them in the forge');
+  assert.equal(e['forge-place'].classList.contains('is-hidden'), false);
+});
+
+test('closing the forge mid-job returns the materials to the bag', () => {
+  const { game: g } = newToolRun();
+  g.addItem('stone', 3); g.openStation('forge');
+  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
+  g.selectForgeTool('piercing'); g.startForgeJob();
+  g.closeStation();
+  assert.equal(g.forgeBench.job, null);
+  assert.equal(g.countItem('stone'), 3);
+});
+
+test('a full bag blocks FORGE until room opens, and the materials stay in the slots', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.addItem('ironIngot', 5); g.addItem('stone', 19 * 99); g.openStation('forge');
+  for (let i = 0; i < 3; i++) g.placeForgeItem('ironIngot');
+  g.selectForgeTool('slashing');
+  assert.equal(g.startForgeJob(), false);
+  assert.match(e['forge-hint'].textContent, /Make room/);
+  assert.equal(g.forgeBench.items.length, 3);
+  g.removeItem('stone', 99);
+  assert.equal(g.startForgeJob(), true, 'a free slot lets the job start');
+  forgeFinishJob(g);
+  assert.equal(bagHasNamed(g, 'Iron Sword'), true);
 });

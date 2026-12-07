@@ -489,8 +489,11 @@ slot holds one kind of ore at a time; Shift-click to return it before changing o
 bag cannot consume a melt without room for its output.
 
 **The Forge** crafts individual, non-stackable tools; there are no sequential upgrades.
-For each tool, bring **3** of the listed material in your bag. Mix Stone, Darkstone and
-Basalt in any combination for Stone tools; melt each metal before crafting its tools.
+Open it and click **3** of one material from your bag into the slots (Stone, Darkstone and
+Basalt mix for Stone tools; melt each metal before crafting its tools). Choose a tool, then
+press **FORGE**. Stone tools carve along the dotted line; metal tools pour into the mold and
+release in the green band. A spilled metal sends the materials back to the forge. Closing
+the forge returns anything still in its slots to your bag.
 
 | Material | Cost per tool | Uses | Sword damage | Mining strength |
 | --- | --- | ---: | ---: | --- |

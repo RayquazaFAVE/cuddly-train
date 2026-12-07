@@ -780,7 +780,16 @@
     inputCount: document.getElementById('input-count'),
     meltBtn: document.getElementById('melt-btn'),
     melterHint: document.getElementById('melter-hint'),
-    forgeRecipes: document.getElementById('forge-recipes'),
+    forgePlace: document.getElementById('forge-place'),
+    forgeJob: document.getElementById('forge-job'),
+    forgeSlots: document.getElementById('forge-slots'),
+    forgeMaterials: document.getElementById('forge-materials'),
+    forgeTools: document.getElementById('forge-tools'),
+    forgeGo: document.getElementById('forge-go'),
+    forgeJobHint: document.getElementById('forge-job-hint'),
+    forgeCanvas: document.getElementById('forge-canvas'),
+    forgeReset: document.getElementById('forge-reset'),
+    forgeBack: document.getElementById('forge-back'),
     forgeMercury: document.getElementById('forge-mercury'),
     forgeMercuryCount: document.getElementById('forge-mercury-count'),
     upgradeMercury: document.getElementById('upgrade-mercury'),
@@ -2988,6 +2997,7 @@
 
   function closeStation() {
     if (state.mode !== 'station') return;
+    if (state.openStation === 'forge') leaveForge();
     state.mode = 'playing';
     state.openStation = null;
     el.station.classList.add('is-hidden');
@@ -3183,12 +3193,7 @@
 
     // --- forge ---
     el.forgeMercury.classList.toggle('is-hidden', !state.mercuryDiscovered);
-    for (const [material, row] of Object.entries(forgeUi)) {
-      for (const [option, button] of Object.entries(row)) {
-        const [kind, weaponClass] = forgeOptionSpec(option);
-        button.disabled = !planToolCraft(material, kind, weaponClass);
-      }
-    }
+    refreshForgeBench();
     el.forgeMercuryCount.textContent = `${countItem('mercury')} Mercury in bag`;
     el.upgradeMercury.disabled = !equipment.sword || equipment.sword.mercury || countItem('mercury') < 3;
     el.upgradeMercury.textContent = equipment.sword && equipment.sword.mercury ? 'Applied' : '3 Mercury';
@@ -3343,34 +3348,309 @@
     return true;
   }
 
-  const forgeUi = {};
-  function buildForge() {
-    el.forgeRecipes.innerHTML = '';
-    for (const [material, spec] of Object.entries(TOOL_MATERIALS)) {
-      const row = document.createElement('div'); row.className = 'forge-recipe';
-      if (spec.kinds && spec.kinds.length === 1) row.classList.add('is-single');
-      const detail = document.createElement('span');
-      const title = document.createElement('strong'); title.textContent = `${spec.name} · ${spec.uses} uses`;
-      const text = document.createElement('small');
-      text.textContent = material === 'stone' ? '3 Stone, Darkstone or Basalt' : `3 ${ITEMS[spec.ingredient].name}`;
-      detail.appendChild(title); detail.appendChild(text);
-      if (spec.description) {
-        const description = document.createElement('small'); description.textContent = spec.description; detail.appendChild(description);
-      }
-      row.appendChild(detail);
-      const controls = {};
-      for (const option of FORGE_OPTIONS) {
-        const [kind, weaponClass] = forgeOptionSpec(option);
-        const key = toolKey(material, kind, weaponClass);
-        if (!key) continue;
-        const button = document.createElement('button'); button.type = 'button'; button.className = 'coin-action';
-        button.textContent = option === 'pickaxe' ? 'Pickaxe' : WEAPON_CLASSES[option].label;
-        button.setAttribute('aria-label', `Craft ${ITEMS[key].name}`);
-        button.addEventListener('click', () => craftTool(material, kind, weaponClass));
-        row.appendChild(button); controls[option] = button;
-      }
-      forgeUi[material] = controls; el.forgeRecipes.appendChild(row);
+  /* ------------------------------------------------------------------ forge
+     The forge holds up to three matching materials in its slots. Pick a tool,
+     then press FORGE to start a short job. Stone tools carve along the dotted
+     line; metal tools pour into a mold and release in the green band. While a
+     job runs the materials belong to the forge. Closing the forge returns them to
+     the bag, and Back or a spilled pour returns them to the slots. */
+  const FORGE_CARVE_PATH = [[36, 150], [92, 52], [146, 138], [200, 46], [256, 140], [290, 84]];
+  const FORGE_CARVE_RADIUS = 16;
+  const FORGE_CARVE_DONE = 0.9;
+  const FORGE_POUR_RATE = 0.5; // share of the mold per second while held
+  const FORGE_POUR_BAND = [0.6, 0.9];
+  const FORGE_MOLD = [[108, 62], [212, 62], [236, 100], [212, 138], [108, 138]];
+  const FORGE_GAUGE = { x: 262, top: 30, bottom: 170, width: 20 };
+  const forgeSamplePoints = [];
+  (function sampleCarvePath() {
+    for (let i = 1; i < FORGE_CARVE_PATH.length; i++) {
+      const [x0, y0] = FORGE_CARVE_PATH[i - 1], [x1, y1] = FORGE_CARVE_PATH[i];
+      const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10);
+      for (let s = 0; s < steps; s++) forgeSamplePoints.push([x0 + (x1 - x0) * s / steps, y0 + (y1 - y0) * s / steps]);
     }
+    forgeSamplePoints.push(FORGE_CARVE_PATH[FORGE_CARVE_PATH.length - 1]);
+  })();
+  const forgeBench = { items: [], option: null, job: null, drawing: false, lastCarve: null, carved: [], level: 0, pouring: false, running: false, last: 0 };
+
+  function forgeOpen() { return !!level && level.isBase && state.mode === 'station' && state.openStation === 'forge'; }
+
+  // Stone (any of the three) is one family; each metal is its own.
+  function forgeFamily(itemKey) {
+    if (STONE_MATERIALS.includes(itemKey)) return 'stone';
+    return Object.keys(TOOL_MATERIALS).find((material) => TOOL_MATERIALS[material].ingredient === itemKey) || null;
+  }
+
+  function forgeBagMaterials() {
+    const counts = new Map();
+    for (const cell of inventory) {
+      if (cell && !ITEMS[cell.item].isTool && forgeFamily(cell.item)) counts.set(cell.item, (counts.get(cell.item) || 0) + cell.count);
+    }
+    return [...counts];
+  }
+
+  function forgeToolOptions(family) {
+    if (!family) return [];
+    return FORGE_OPTIONS.filter((option) => {
+      const [kind, weaponClass] = forgeOptionSpec(option);
+      return !!toolKey(family, kind, weaponClass);
+    });
+  }
+
+  function forgeJobText(family) {
+    return family === 'stone' ? 'Drag along the dotted line to carve the stone head.'
+      : 'Hold on the mold to pour. Release when the metal is in the green band.';
+  }
+
+  // Moves one bag item into the next free forge slot.
+  function placeForgeItem(itemKey) {
+    if (!forgeOpen() || forgeBench.job || forgeBench.items.length >= 3) return false;
+    const family = forgeFamily(itemKey);
+    if (!family || countItem(itemKey) < 1) return false;
+    if (forgeBench.items.length && forgeFamily(forgeBench.items[0]) !== family) return false;
+    removeItem(itemKey, 1); forgeBench.items.push(itemKey); syncBag(); refreshStation();
+    return true;
+  }
+
+  // Takes a slotted item back into the bag. A full bag keeps it in the slot.
+  function takeForgeItem(index) {
+    if (!forgeOpen() || forgeBench.job || !forgeBench.items[index]) return false;
+    if (addItem(forgeBench.items[index], 1)) return false;
+    forgeBench.items.splice(index, 1); syncBag(); refreshStation();
+    return true;
+  }
+
+  function returnForgeItems() {
+    forgeBench.items = forgeBench.items.filter((item) => addItem(item, 1) > 0);
+    syncBag();
+  }
+
+  function selectForgeTool(option) {
+    if (!forgeOpen() || forgeBench.job || !forgeToolOptions(forgeFamily(forgeBench.items[0])).includes(option)) return false;
+    forgeBench.option = option; refreshStation();
+    return true;
+  }
+
+  function forgeCarvedShare() { return forgeBench.carved.filter(Boolean).length / forgeSamplePoints.length; }
+
+  // Carving counts only where the pointer passes near the dotted path.
+  function forgeCarveAt(x, y) {
+    const job = forgeBench.job;
+    if (!job || job.family !== 'stone') return false;
+    let hit = false;
+    forgeSamplePoints.forEach(([px, py], i) => {
+      if (!forgeBench.carved[i] && Math.hypot(px - x, py - y) <= FORGE_CARVE_RADIUS) { forgeBench.carved[i] = true; hit = true; }
+    });
+    if (hit && forgeCarvedShare() >= FORGE_CARVE_DONE) forgeFinish(true);
+    return hit;
+  }
+
+  // Fills in the path between pointer samples so fast strokes still count.
+  function forgeCarveTo(x, y) {
+    const from = forgeBench.lastCarve || [x, y];
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - from[0], y - from[1]) / 4));
+    for (let s = 1; s <= steps; s++) forgeCarveAt(from[0] + (x - from[0]) * s / steps, from[1] + (y - from[1]) * s / steps);
+    forgeBench.lastCarve = [x, y];
+  }
+
+  function forgePourStart() {
+    const job = forgeBench.job;
+    if (!job || job.family === 'stone') return false;
+    forgeBench.pouring = true;
+    el.forgeJobHint.textContent = 'Pouring… release in the green band.';
+    return true;
+  }
+
+  // Advances the pour by dt seconds. Holding past the mold's edge spills it.
+  function forgeStep(dt) {
+    if (!forgeBench.job || forgeBench.job.family === 'stone' || !forgeBench.pouring) return;
+    forgeBench.level = Math.min(1, forgeBench.level + FORGE_POUR_RATE * dt);
+    if (forgeBench.level >= 1) forgeFinish(false, 'The metal spilled over the mold. Your materials are back in the forge.');
+  }
+
+  function forgePourRelease() {
+    const job = forgeBench.job;
+    if (!job || !forgeBench.pouring) return false;
+    forgeBench.pouring = false;
+    const [low, high] = FORGE_POUR_BAND, amount = forgeBench.level;
+    if (amount >= low && amount <= high) forgeFinish(true);
+    else if (amount > high) forgeFinish(false, 'Too much metal spilled over. Your materials are back in the forge.');
+    else el.forgeJobHint.textContent = 'Not enough metal yet. Hold to pour more.';
+    return true;
+  }
+
+  function startForgeJob() {
+    if (!forgeOpen() || forgeBench.job || forgeBench.items.length !== 3 || !forgeBench.option) return false;
+    const family = forgeFamily(forgeBench.items[0]);
+    const [kind, weaponClass] = forgeOptionSpec(forgeBench.option);
+    if (!toolKey(family, kind, weaponClass)) return false;
+    if (inventory.indexOf(null) < 0) { el.forgeHint.textContent = 'Make room in your bag for the tool first.'; refreshStation(); return false; }
+    forgeBench.job = { family, kind, weaponClass, items: forgeBench.items };
+    forgeBench.items = [];
+    forgeBench.carved = forgeSamplePoints.map(() => false);
+    forgeBench.level = 0; forgeBench.pouring = false; forgeBench.drawing = false; forgeBench.lastCarve = null;
+    el.forgeJobHint.textContent = forgeJobText(family);
+    el.forgeHint.textContent = '';
+    forgeStartLoop();
+    refreshStation();
+    return true;
+  }
+
+  // Restarts the carve or the pour without spending the materials.
+  function forgeResetJob() {
+    const job = forgeBench.job;
+    if (!job) return false;
+    forgeBench.carved = forgeSamplePoints.map(() => false);
+    forgeBench.level = 0; forgeBench.pouring = false; forgeBench.lastCarve = null;
+    el.forgeJobHint.textContent = forgeJobText(job.family);
+    refreshStation();
+    return true;
+  }
+
+  // Ends a job. A success adds the tool to the bag; a failure puts the materials back in the forge.
+  function forgeFinish(success, message = '') {
+    const job = forgeBench.job;
+    if (!job) return false;
+    forgeBench.job = null; forgeBench.drawing = false; forgeBench.pouring = false; forgeBench.lastCarve = null;
+    const free = inventory.indexOf(null);
+    if (success && free >= 0) {
+      const key = toolKey(job.family, job.kind, job.weaponClass);
+      inventory[free] = makeTool(job.family, job.kind, false, job.weaponClass);
+      syncBag(); Sound.forge();
+      el.forgeHint.textContent = `Crafted ${ITEMS[key].name}. Open your inventory to equip it.`;
+      refreshStation();
+      return true;
+    }
+    forgeBench.items = job.items;
+    el.forgeHint.textContent = success ? 'Make room in your bag for the tool. Your materials are back in the forge.' : message;
+    refreshStation();
+    return false;
+  }
+
+  // Closing the forge returns anything still held to the bag.
+  function leaveForge() {
+    if (forgeBench.job) forgeFinish(false, '');
+    returnForgeItems();
+    forgeBench.option = null;
+  }
+
+  // For run ends that discard the inventory: nothing goes back to the bag.
+  function clearForgeBench() {
+    forgeBench.items = []; forgeBench.job = null; forgeBench.option = null;
+    forgeBench.drawing = false; forgeBench.pouring = false;
+  }
+
+  function forgeStartLoop() {
+    if (forgeBench.running) return;
+    forgeBench.running = true; forgeBench.last = 0;
+    requestAnimationFrame(forgeFrame);
+  }
+
+  function forgeFrame(now) {
+    if (!forgeBench.job) { forgeBench.running = false; return; }
+    const dt = forgeBench.last ? Math.min(0.1, (now - forgeBench.last) / 1000) : 0;
+    forgeBench.last = now;
+    forgeStep(dt);
+    drawForgeJob();
+    requestAnimationFrame(forgeFrame);
+  }
+
+  function forgeCanvasPoint(e) {
+    const rect = el.forgeCanvas.getBoundingClientRect();
+    return [(e.clientX - rect.left) * el.forgeCanvas.width / rect.width, (e.clientY - rect.top) * el.forgeCanvas.height / rect.height];
+  }
+
+  function drawForgeJob() {
+    const canvasEl = el.forgeCanvas, ctx2 = canvasEl && canvasEl.getContext && canvasEl.getContext('2d');
+    const job = forgeBench.job;
+    if (!ctx2 || !job) return;
+    const W = canvasEl.width, H = canvasEl.height;
+    ctx2.clearRect(0, 0, W, H);
+    if (job.family === 'stone') {
+      ctx2.fillStyle = '#56616b'; ctx2.fillRect(0, 0, W, H);
+      ctx2.setLineDash([4, 7]); ctx2.strokeStyle = '#f5e1bb'; ctx2.lineWidth = 3;
+      ctx2.beginPath();
+      FORGE_CARVE_PATH.forEach(([x, y], i) => (i ? ctx2.lineTo(x, y) : ctx2.moveTo(x, y)));
+      ctx2.stroke(); ctx2.setLineDash([]);
+      ctx2.fillStyle = '#ffd46b';
+      forgeSamplePoints.forEach(([x, y], i) => {
+        if (forgeBench.carved[i]) { ctx2.beginPath(); ctx2.arc(x, y, 5, 0, Math.PI * 2); ctx2.fill(); }
+      });
+      return;
+    }
+    const moldPath = () => {
+      ctx2.beginPath();
+      FORGE_MOLD.forEach(([x, y], i) => (i ? ctx2.lineTo(x, y) : ctx2.moveTo(x, y)));
+      ctx2.closePath();
+    };
+    moldPath(); ctx2.fillStyle = '#3a424c'; ctx2.fill();
+    ctx2.save(); moldPath(); ctx2.clip();
+    const fillTop = 138 - 76 * forgeBench.level;
+    ctx2.fillStyle = '#ffb347'; ctx2.fillRect(0, fillTop, W, H - fillTop);
+    ctx2.restore();
+    moldPath(); ctx2.strokeStyle = '#9aa7b2'; ctx2.lineWidth = 2; ctx2.stroke();
+    const g = FORGE_GAUGE, yOf = (share) => g.bottom - (g.bottom - g.top) * share;
+    ctx2.strokeStyle = '#9aa7b2'; ctx2.lineWidth = 1; ctx2.strokeRect(g.x, g.top, g.width, g.bottom - g.top);
+    ctx2.fillStyle = 'rgba(140, 224, 154, 0.35)';
+    ctx2.fillRect(g.x, yOf(FORGE_POUR_BAND[1]), g.width, yOf(FORGE_POUR_BAND[0]) - yOf(FORGE_POUR_BAND[1]));
+    ctx2.fillStyle = '#ffb347'; ctx2.fillRect(g.x, yOf(forgeBench.level), g.width, g.bottom - yOf(forgeBench.level));
+  }
+
+  function refreshForgeBench() {
+    if (!el.forgeSlots) return;
+    const onJob = !!forgeBench.job;
+    const family = forgeFamily(forgeBench.items[0]);
+    const options = forgeToolOptions(family);
+    if (!options.includes(forgeBench.option)) forgeBench.option = null;
+    el.forgePlace.classList.toggle('is-hidden', onJob);
+    el.forgeJob.classList.toggle('is-hidden', !onJob);
+
+    el.forgeSlots.innerHTML = '';
+    for (let i = 0; i < 3; i++) {
+      const item = forgeBench.items[i];
+      const slot = document.createElement('button');
+      slot.type = 'button';
+      slot.className = `forge-slot${item ? ' is-filled' : ''}`;
+      slot.textContent = item ? ITEMS[item].name : 'Empty';
+      slot.disabled = !item || onJob;
+      slot.setAttribute('aria-label', item ? `Take ${ITEMS[item].name} out of the forge` : 'Empty forge slot');
+      slot.addEventListener('click', () => takeForgeItem(i));
+      el.forgeSlots.appendChild(slot);
+    }
+
+    el.forgeMaterials.innerHTML = '';
+    for (const [item, count] of forgeBagMaterials()) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'coin-action forge-choice';
+      button.textContent = `${ITEMS[item].name} ×${count}`;
+      button.disabled = onJob || forgeBench.items.length >= 3 || !!(family && forgeFamily(item) !== family);
+      button.addEventListener('click', () => placeForgeItem(item));
+      el.forgeMaterials.appendChild(button);
+    }
+
+    el.forgeTools.innerHTML = '';
+    for (const option of options) {
+      const [kind, weaponClass] = forgeOptionSpec(option);
+      const button = document.createElement('button');
+      const selected = forgeBench.option === option;
+      button.type = 'button';
+      button.className = `coin-action forge-choice${selected ? ' is-selected' : ''}`;
+      button.textContent = ITEMS[toolKey(family, kind, weaponClass)].name;
+      button.setAttribute('aria-pressed', String(selected));
+      button.disabled = onJob;
+      button.addEventListener('click', () => selectForgeTool(option));
+      el.forgeTools.appendChild(button);
+    }
+
+    const description = family && TOOL_MATERIALS[family].description;
+    if (description) {
+      const note = document.createElement('small');
+      note.className = 'forge-note';
+      note.textContent = description;
+      el.forgeTools.appendChild(note);
+    }
+
+    el.forgeGo.disabled = onJob || forgeBench.items.length !== 3 || !forgeBench.option;
+    if (onJob) drawForgeJob();
   }
 
   // Plan on a copy: a full bag can craft if spending ingredients opens a slot,
@@ -10762,6 +11042,7 @@
     for (const kind of Object.keys(traderUnlocked)) traderUnlocked[kind] = kind === 'copper';
     for (const item of Object.keys(storage)) storage[item] = 0;
     storage.stone = 6;
+    clearForgeBench();
     state.openStation = null;
     if (el.station) el.station.classList.add('is-hidden');
     syncBag();
@@ -11914,6 +12195,7 @@
     pointer.down = false; pointer.inside = false;
     keys.clear();
     state.mode = 'paused'; refreshPauseSlotOptions(true);
+    clearForgeBench();
     state.openStation = null;
     el.menu.classList.add('is-hidden');
     closeHomeOverlays();
@@ -12293,6 +12575,7 @@
     saveLoadRevision++;
     runSave = null;
     state.mode = 'menu';
+    clearForgeBench();
     state.openStation = null;
     keys.clear();
     clearTouchMove();
@@ -12409,6 +12692,24 @@
   bind(el.equipPickaxe, 'click', () => useEquipmentSlot('pickaxe'));
   bind(el.equipSword, 'click', () => useEquipmentSlot('sword'));
   bind(el.upgradeMercury, 'click', upgradeMercurySword);
+  bind(el.forgeGo, 'click', startForgeJob);
+  bind(el.forgeReset, 'click', forgeResetJob);
+  bind(el.forgeBack, 'click', () => forgeFinish(false, 'Back at the forge. Your materials are still in the slots.'));
+  bind(el.forgeCanvas, 'pointerdown', (e) => {
+    const job = forgeBench.job;
+    if (!job) return;
+    const [x, y] = forgeCanvasPoint(e);
+    if (job.family === 'stone') { forgeBench.drawing = true; forgeBench.lastCarve = null; forgeCarveTo(x, y); }
+    else forgePourStart();
+  });
+  bind(el.forgeCanvas, 'pointermove', (e) => {
+    if (!forgeBench.drawing || !forgeBench.job) return;
+    const [x, y] = forgeCanvasPoint(e);
+    forgeCarveTo(x, y);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    bind(el.forgeCanvas, type, () => { forgeBench.drawing = false; forgePourRelease(); });
+  }
   bind(el.tradeAxolotl, 'click', sellAxolotl);
   bind(el.elevatorActivate, 'click', activateElevator);
   bind(el.voidPower, 'click', activateVoidPower);
@@ -12485,7 +12786,6 @@
     buildBag();
     buildInventory();
     buildStorage();
-    buildForge();
     buildToolbelt();
     buildElevatorUI();
     buildGemUI();
@@ -12574,6 +12874,8 @@
     polishGem,
     sellPolishedGem,
     craftTool,
+    placeForgeItem, takeForgeItem, selectForgeTool, startForgeJob, forgeResetJob, forgeCarveAt,
+    forgeStep, forgePourStart, forgePourRelease, forgeBench, forgeSamplePoints,
     upgradeMercurySword,
     equipment, TOOL_MATERIALS, makeTool, maxToolUses,
     openInventory, closeInventory, switchBagPage, moveInventoryItem, selectInventorySlot, equipInventoryTool, unequipTool, discardSelectedItem,

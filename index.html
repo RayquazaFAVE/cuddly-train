@@ -141,13 +141,32 @@
         <!-- FORGE -->
         <div id="view-forge" class="station-view is-hidden">
           <h2>Forge</h2>
-          <p class="tagline">Craft a tool from 3 listed materials. Equip it in your inventory.</p>
-          <div id="forge-recipes" class="forge-recipes" aria-label="Tool recipes"></div>
+          <div id="forge-place">
+            <p class="tagline">Place 3 matching materials, choose a tool, then press FORGE.</p>
+            <div class="forge-step">
+              <span class="forge-step-label">1 · Materials</span>
+              <div id="forge-slots" class="forge-slots" aria-label="Forge slots"></div>
+              <div id="forge-materials" class="forge-choices" aria-label="Materials in your bag"></div>
+            </div>
+            <div class="forge-step">
+              <span class="forge-step-label">2 · Tool</span>
+              <div id="forge-tools" class="forge-choices" aria-label="Tools you can make"></div>
+            </div>
+            <button id="forge-go" class="coin-action forge-go" type="button" disabled>FORGE</button>
+          </div>
+          <div id="forge-job" class="forge-job is-hidden">
+            <p class="hint" id="forge-job-hint"></p>
+            <canvas id="forge-canvas" class="forge-canvas" width="320" height="200" aria-label="Forge workspace"></canvas>
+            <div class="forge-job-actions">
+              <button id="forge-reset" class="btn btn-quiet" type="button">Start over</button>
+              <button id="forge-back" class="btn btn-quiet" type="button">Back to forge</button>
+            </div>
+          </div>
           <div id="forge-mercury" class="mercury-upgrade is-hidden">
             <div><strong>Mercury edge</strong><small>Enhance the equipped sword: poison, +10 uses and a full repair. Ghosts and Venom Spiders resist poison.</small><small id="forge-mercury-count">0 Mercury in bag</small></div>
             <button id="upgrade-mercury" class="coin-action" type="button">3 Mercury</button>
           </div>
-          <p class="hint" id="forge-hint">Stone, Darkstone and Basalt can be mixed for stone tools.</p>
+          <p class="hint" id="forge-hint">Place 3 matching materials in the forge.</p>
           <button class="btn btn-quiet" type="button" data-close-station>Close</button>
         </div>
 
