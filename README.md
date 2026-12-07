@@ -483,7 +483,8 @@ for **3 Stone each**. Press **Shift** (or tap the inventory button), select each
 choose **Equip**. The two equipment slots are separate from the 20-slot bag.
 
 **The Melter** uses **1 ore and 1 Coal** to make one matching liquid metal. Choose Copper,
-Iron, Silver or Titanium, load ore in the top slot and Coal in the bottom, and click **Melt**.
+Iron, Silver or Titanium, load ore in the top slot and Coal in the bottom, and click **Melt**. One click melts everything
+loaded, up to the room in your bag; unmatched ore stays in the Melter.
 The output flies into the bag. Bauxite still melts into Aluminum for the Coin Press. The top
 slot holds one kind of ore at a time; Shift-click to return it before changing ore. A full
 bag cannot consume a melt without room for its output.
@@ -491,9 +492,10 @@ bag cannot consume a melt without room for its output.
 **The Forge** crafts individual, non-stackable tools; there are no sequential upgrades.
 Open it and click **3** of one material from your bag into the slots (Stone, Darkstone and
 Basalt mix for Stone tools; melt each metal before crafting its tools). Choose a tool, then
-press **FORGE**. Stone tools carve along the dotted line; metal tools pour into the mold and
-release in the green band. A spilled metal sends the materials back to the forge. Closing
-the forge returns anything still in its slots to your bag.
+press **FORGE**. Stone tools carve along the dotted line. Metal tools pour into the mold:
+release in the small green bar for full durability, in the wider bar for a tool 5 durability
+lower. Releasing outside the wider bar, or spilling, fails: one material is lost and two come
+back to your bag. Closing the forge returns anything still in its slots to your bag.
 
 | Material | Cost per tool | Uses | Sword damage | Mining strength |
 | --- | --- | ---: | ---: | --- |

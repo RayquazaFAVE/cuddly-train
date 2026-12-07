@@ -9886,35 +9886,62 @@ test('a stone tool is carved along the dotted line and uses up its stone', () =>
   assert.equal(g.countItem('stone'), 0);
 });
 
-test('a metal tool is poured into the mold and released in the green band', () => {
+function bagTool(game, name) {
+  return game.inventory.find((cell) => cell && game.ITEMS[cell.item].name === name);
+}
+
+function ironPourJob() {
   const { game: g, elements: e } = newToolRun();
   g.addItem('ironIngot', 3); g.openStation('forge');
   for (let i = 0; i < 3; i++) g.placeForgeItem('ironIngot');
   g.selectForgeTool('slashing'); g.startForgeJob();
+  return { g, e };
+}
+
+test('a metal tool poured into the green bar has full durability', () => {
+  const { g, e } = ironPourJob();
   assert.match(e['forge-job-hint'].textContent, /Hold on the mold/);
-  g.forgePourStart(); g.forgeStep(0.5); g.forgePourRelease();
-  assert.ok(g.forgeBench.job, 'released too early: the job continues');
-  assert.match(e['forge-job-hint'].textContent, /Not enough/);
-  g.forgePourStart(); g.forgeStep(0.9); g.forgePourRelease();
+  forgeFinishJob(g); // 0.7 is inside the green bar
   assert.equal(g.forgeBench.job, null);
-  assert.equal(bagHasNamed(g, 'Iron Sword'), true);
+  const sword = bagTool(g, 'Iron Sword');
+  assert.equal(sword.durability, g.maxToolUses(sword));
   assert.equal(g.countItem('ironIngot'), 0);
 });
 
-test('overfilling or releasing above the band spills the metal, and the materials go back in the forge', () => {
-  for (const [hold, release] of [[2.5, false], [1.9, true]]) {
-    const { game: g, elements: e } = newToolRun();
-    g.addItem('ironIngot', 3); g.openStation('forge');
-    for (let i = 0; i < 3; i++) g.placeForgeItem('ironIngot');
-    g.selectForgeTool('slashing'); g.startForgeJob();
+test('a pour in the wider bar, outside the green, makes the tool 5 durability lower', () => {
+  const { g } = ironPourJob();
+  g.forgePourStart(); g.forgeStep(1.1); g.forgePourRelease(); // 0.55 is in the wider bar only
+  assert.equal(g.forgeBench.job, null);
+  const sword = bagTool(g, 'Iron Sword');
+  assert.equal(sword.durability, g.maxToolUses(sword) - 5);
+});
+
+test('a pour outside both bars fails: one material is lost and two come back to the bag', () => {
+  for (const [hold, release, message] of [[0.8, true, /Not enough/], [1.92, true, /Too much/], [2.5, false, /spilled/]]) {
+    const { g, e } = ironPourJob();
     g.forgePourStart(); g.forgeStep(hold);
     if (release) g.forgePourRelease();
     assert.equal(g.forgeBench.job, null, 'the job ends');
-    assert.equal(g.forgeBench.items.length, 3, 'the materials are back in the slots');
-    assert.equal(g.countItem('ironIngot'), 0);
-    assert.equal(bagHasNamed(g, 'Iron Sword'), false);
-    assert.match(e['forge-hint'].textContent, /spilled/);
+    assert.equal(bagTool(g, 'Iron Sword'), undefined, 'no tool');
+    assert.equal(g.countItem('ironIngot'), 2, 'two of the three come back');
+    assert.equal(g.forgeBench.items.length, 0);
+    assert.match(e['forge-hint'].textContent, /craft failed and one material was lost/);
+    assert.match(e['forge-hint'].textContent, message);
   }
+});
+
+test('the Melter melts everything loaded in one click, leaving only what is unmatched', () => {
+  const { game: g, elements: e } = createGame();
+  g.addItem('copper', 5); g.addItem('coal', 4);
+  g.openStation('melter');
+  for (let i = 0; i < 5; i++) e['slot-input'].click();
+  for (let i = 0; i < 4; i++) e['slot-fuel'].click();
+  assert.equal(g.melterState.copper, 5);
+  assert.equal(g.melterState.coal, 4);
+  e['melt-btn'].click();
+  assert.equal(g.melterState.coal, 0, 'all the coal is burned');
+  assert.equal(g.melterState.copper, 1, 'the unmatched ore stays loaded');
+  assert.equal(g.state.mode, 'playing');
 });
 
 test('Start over keeps the materials, and Back returns them to the forge', () => {

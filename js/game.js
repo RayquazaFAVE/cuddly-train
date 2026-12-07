@@ -3182,7 +3182,7 @@
     if (ingredientsReady && !roomForIngot) {
       el.melterHint.textContent = 'Your bag is full. Make room for the output first.';
     } else if (ingredientsReady) {
-      el.melterHint.textContent = `Ready! One coal and one ${ore} make one ${ITEMS[result].name}.`;
+      el.melterHint.textContent = `Ready! Melts all at once: ${meltCount()} ${ITEMS[result].name} (one coal and one ${ore} each).`;
     } else if (!fuelReady && !inputReady) {
       el.melterHint.textContent = 'Choose an ore, then click a slot to load it · Shift-click to return items.';
     } else if (!fuelReady) {
@@ -3242,27 +3242,33 @@
     if (left > 0) el.melterHint.textContent = 'Your bag is full. The rest stays in the Melter.';
   }
 
+  // One coal and one ore make one ingot. A click melts all that is loaded, up to the room in the bag.
+  function meltCount() {
+    const ore = melter.selectedOre, result = INGOT_FOR_ORE[ore];
+    return Math.max(0, Math.min(Math.floor(melter.coal / MELT_COAL), Math.floor(melter[ore] / MELT_ORE), inventorySpace(result)));
+  }
+
   function melt() {
     const ore = melter.selectedOre;
     const result = INGOT_FOR_ORE[ore];
-    if (melter.coal < MELT_COAL || melter[ore] < MELT_ORE) return false;
-    if (inventorySpace(result) < 1) {
+    const count = meltCount();
+    if (count < 1) {
       refreshStation();
       return false;
     }
     const furnace = level.stations && level.stations.find((st) => st.kind === 'melter');
     if (!furnace) return false;
 
-    melter.coal -= MELT_COAL;
-    melter[ore] -= MELT_ORE;
+    melter.coal -= count * MELT_COAL;
+    melter[ore] -= count * MELT_ORE;
     refreshStation();
     closeStation();
 
-    // The menu closes first, so the flame and the flying ingot are visible.
+    // The menu closes first, so the flame and the flying ingots are visible.
     const mouthX = furnace.x + 8.5;
     const mouthY = furnace.y - 32;
     melterBursts.push({ x: mouthX, y: mouthY, age: 0, duration: 1.25 });
-    spawnPickup(result, 1, mouthX, mouthY, { delay: 0.16, rise: 46, source: 'melter' });
+    spawnPickup(result, count, mouthX, mouthY, { delay: 0.16, rise: 46, source: 'melter' });
     Sound.melt();
     return true;
   }
@@ -3358,7 +3364,9 @@
   const FORGE_CARVE_RADIUS = 16;
   const FORGE_CARVE_DONE = 0.9;
   const FORGE_POUR_RATE = 0.5; // share of the mold per second while held
-  const FORGE_POUR_BAND = [0.6, 0.9];
+  const FORGE_POUR_INNER = [0.65, 0.8]; // green bar: full durability
+  const FORGE_POUR_OUTER = [0.5, 0.95]; // wider bar: the tool is 5 durability lower
+  const FORGE_WORN_DURABILITY = 5;
   const FORGE_MOLD = [[108, 62], [212, 62], [236, 100], [212, 138], [108, 138]];
   const FORGE_GAUGE = { x: 262, top: 30, bottom: 170, width: 20 };
   const forgeSamplePoints = [];
@@ -3398,7 +3406,7 @@
 
   function forgeJobText(family) {
     return family === 'stone' ? 'Drag along the dotted line to carve the stone head.'
-      : 'Hold on the mold to pour. Release when the metal is in the green band.';
+      : 'Hold on the mold to pour. Release in the green bar for full durability; the wider bar costs 5.';
   }
 
   // Moves one bag item into the next free forge slot.
@@ -3440,7 +3448,7 @@
     forgeSamplePoints.forEach(([px, py], i) => {
       if (!forgeBench.carved[i] && Math.hypot(px - x, py - y) <= FORGE_CARVE_RADIUS) { forgeBench.carved[i] = true; hit = true; }
     });
-    if (hit && forgeCarvedShare() >= FORGE_CARVE_DONE) forgeFinish(true);
+    if (hit && forgeCarvedShare() >= FORGE_CARVE_DONE) forgeFinish('made');
     return hit;
   }
 
@@ -3464,17 +3472,20 @@
   function forgeStep(dt) {
     if (!forgeBench.job || forgeBench.job.family === 'stone' || !forgeBench.pouring) return;
     forgeBench.level = Math.min(1, forgeBench.level + FORGE_POUR_RATE * dt);
-    if (forgeBench.level >= 1) forgeFinish(false, 'The metal spilled over the mold. Your materials are back in the forge.');
+    if (forgeBench.level >= 1) forgeFinish('failed', 'The metal spilled over the mold.');
   }
 
+  // Releasing ends the pour: the inner bar makes the tool, the outer bar makes it 5 durability
+  // lower, and anywhere else the craft fails.
   function forgePourRelease() {
     const job = forgeBench.job;
     if (!job || !forgeBench.pouring) return false;
     forgeBench.pouring = false;
-    const [low, high] = FORGE_POUR_BAND, amount = forgeBench.level;
-    if (amount >= low && amount <= high) forgeFinish(true);
-    else if (amount > high) forgeFinish(false, 'Too much metal spilled over. Your materials are back in the forge.');
-    else el.forgeJobHint.textContent = 'Not enough metal yet. Hold to pour more.';
+    const amount = forgeBench.level;
+    const inRange = (range) => amount >= range[0] && amount <= range[1];
+    if (inRange(FORGE_POUR_INNER)) forgeFinish('made');
+    else if (inRange(FORGE_POUR_OUTER)) forgeFinish('worn');
+    else forgeFinish('failed', amount > FORGE_POUR_OUTER[1] ? 'Too much metal spilled over.' : 'Not enough metal reached the mold.');
     return true;
   }
 
@@ -3506,29 +3517,44 @@
     return true;
   }
 
-  // Ends a job. A success adds the tool to the bag; a failure puts the materials back in the forge.
-  function forgeFinish(success, message = '') {
+  // Ends a job. 'made' and 'worn' add the tool to the bag ('worn' has less durability).
+  // 'failed' loses one material and returns the other two. 'back' keeps everything in the forge.
+  function forgeFinish(outcome, message = '') {
     const job = forgeBench.job;
     if (!job) return false;
     forgeBench.job = null; forgeBench.drawing = false; forgeBench.pouring = false; forgeBench.lastCarve = null;
     const free = inventory.indexOf(null);
-    if (success && free >= 0) {
-      const key = toolKey(job.family, job.kind, job.weaponClass);
-      inventory[free] = makeTool(job.family, job.kind, false, job.weaponClass);
-      syncBag(); Sound.forge();
-      el.forgeHint.textContent = `Crafted ${ITEMS[key].name}. Open your inventory to equip it.`;
-      refreshStation();
-      return true;
+    if (outcome === 'made' || outcome === 'worn') {
+      if (free >= 0) {
+        const key = toolKey(job.family, job.kind, job.weaponClass);
+        const tool = makeTool(job.family, job.kind, false, job.weaponClass);
+        if (outcome === 'worn') tool.durability = Math.max(1, tool.durability - FORGE_WORN_DURABILITY);
+        inventory[free] = tool;
+        syncBag(); Sound.forge();
+        el.forgeHint.textContent = outcome === 'worn'
+          ? `Crafted ${ITEMS[key].name}, but the pour missed the green bar: ${FORGE_WORN_DURABILITY} durability lower.`
+          : `Crafted ${ITEMS[key].name}. Open your inventory to equip it.`;
+        refreshStation();
+        return true;
+      }
+      forgeBench.items = job.items;
+      el.forgeHint.textContent = 'Make room in your bag for the tool. Your materials are back in the forge.';
+    } else if (outcome === 'failed') {
+      // One material is lost. Two go back to the bag, or stay in the forge if the bag is full.
+      forgeBench.items = job.items.slice(0, 2).filter((item) => addItem(item, 1) > 0);
+      syncBag();
+      el.forgeHint.textContent = `${message} The craft failed and one material was lost.`;
+    } else {
+      forgeBench.items = job.items;
+      el.forgeHint.textContent = message;
     }
-    forgeBench.items = job.items;
-    el.forgeHint.textContent = success ? 'Make room in your bag for the tool. Your materials are back in the forge.' : message;
     refreshStation();
     return false;
   }
 
   // Closing the forge returns anything still held to the bag.
   function leaveForge() {
-    if (forgeBench.job) forgeFinish(false, '');
+    if (forgeBench.job) forgeFinish('back');
     returnForgeItems();
     forgeBench.option = null;
   }
@@ -3590,8 +3616,10 @@
     moldPath(); ctx2.strokeStyle = '#9aa7b2'; ctx2.lineWidth = 2; ctx2.stroke();
     const g = FORGE_GAUGE, yOf = (share) => g.bottom - (g.bottom - g.top) * share;
     ctx2.strokeStyle = '#9aa7b2'; ctx2.lineWidth = 1; ctx2.strokeRect(g.x, g.top, g.width, g.bottom - g.top);
-    ctx2.fillStyle = 'rgba(140, 224, 154, 0.35)';
-    ctx2.fillRect(g.x, yOf(FORGE_POUR_BAND[1]), g.width, yOf(FORGE_POUR_BAND[0]) - yOf(FORGE_POUR_BAND[1]));
+    ctx2.fillStyle = 'rgba(255, 179, 71, 0.22)';
+    ctx2.fillRect(g.x, yOf(FORGE_POUR_OUTER[1]), g.width, yOf(FORGE_POUR_OUTER[0]) - yOf(FORGE_POUR_OUTER[1]));
+    ctx2.fillStyle = 'rgba(140, 224, 154, 0.5)';
+    ctx2.fillRect(g.x, yOf(FORGE_POUR_INNER[1]), g.width, yOf(FORGE_POUR_INNER[0]) - yOf(FORGE_POUR_INNER[1]));
     ctx2.fillStyle = '#ffb347'; ctx2.fillRect(g.x, yOf(forgeBench.level), g.width, g.bottom - yOf(forgeBench.level));
   }
 
@@ -12694,7 +12722,7 @@
   bind(el.upgradeMercury, 'click', upgradeMercurySword);
   bind(el.forgeGo, 'click', startForgeJob);
   bind(el.forgeReset, 'click', forgeResetJob);
-  bind(el.forgeBack, 'click', () => forgeFinish(false, 'Back at the forge. Your materials are still in the slots.'));
+  bind(el.forgeBack, 'click', () => forgeFinish('back', 'Back at the forge. Your materials are still in the slots.'));
   bind(el.forgeCanvas, 'pointerdown', (e) => {
     const job = forgeBench.job;
     if (!job) return;
