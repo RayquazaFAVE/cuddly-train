@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   iterations      INTEGER NOT NULL,
   created_at      TEXT NOT NULL,
   failed_attempts INTEGER NOT NULL DEFAULT 0,
-  locked_until    TEXT
+  locked_until    TEXT,
+  progress        TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

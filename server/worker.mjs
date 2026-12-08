@@ -314,6 +314,90 @@ async function deleteMe(request, env, headers) {
   return new Response(null, { status: 204, headers });
 }
 
+// ------------------------------------------------------------ achievements
+// Progress is only ever added to: unlocks and cosmetics are unions, and the
+// earliest unlock time wins. Equipped cosmetics are the one thing a player can
+// change, and only to something they own.
+const PROGRESS_LIMIT = 100;
+const PROGRESS_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const COSMETIC_SLOTS = ['head', 'face', 'outfit'];
+
+function emptyProgress() {
+  return { unlocked: {}, cosmetics: [], equipped: {} };
+}
+
+// Checks the shape of an incoming progress object. Equipped values are checked
+// against the merged cosmetics later, in mergeProgress.
+function cleanProgress(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, 'Progress must be an object.');
+  const out = emptyProgress();
+  const unlocked = raw.unlocked === undefined ? {} : raw.unlocked;
+  if (!unlocked || typeof unlocked !== 'object' || Array.isArray(unlocked)) throw new HttpError(400, 'Achievements must be a list.');
+  for (const [id, when] of Object.entries(unlocked)) {
+    if (!PROGRESS_ID.test(id) || typeof when !== 'string' || !Number.isFinite(Date.parse(when))) {
+      throw new HttpError(400, 'That achievement record is not valid.');
+    }
+    out.unlocked[id] = when;
+  }
+  const cosmetics = raw.cosmetics === undefined ? [] : raw.cosmetics;
+  if (!Array.isArray(cosmetics)) throw new HttpError(400, 'Cosmetics must be a list.');
+  for (const id of cosmetics) {
+    if (typeof id !== 'string' || !PROGRESS_ID.test(id)) throw new HttpError(400, 'That cosmetic is not valid.');
+    if (!out.cosmetics.includes(id)) out.cosmetics.push(id);
+  }
+  const equipped = raw.equipped === undefined ? {} : raw.equipped;
+  if (!equipped || typeof equipped !== 'object' || Array.isArray(equipped)) throw new HttpError(400, 'Equipped items must be an object.');
+  for (const [slot, id] of Object.entries(equipped)) {
+    if (!COSMETIC_SLOTS.includes(slot)) throw new HttpError(400, 'Unknown cosmetic slot.');
+    if (id !== null && (typeof id !== 'string' || !PROGRESS_ID.test(id))) throw new HttpError(400, 'That cosmetic is not valid.');
+    out.equipped[slot] = id;
+  }
+  return out;
+}
+
+function mergeProgress(stored, incoming) {
+  const unlocked = { ...stored.unlocked };
+  for (const [id, when] of Object.entries(incoming.unlocked)) {
+    if (!unlocked[id] || Date.parse(when) < Date.parse(unlocked[id])) unlocked[id] = when;
+  }
+  const cosmetics = [...new Set([...stored.cosmetics, ...incoming.cosmetics])];
+  if (Object.keys(unlocked).length > PROGRESS_LIMIT || cosmetics.length > PROGRESS_LIMIT) {
+    throw new HttpError(400, 'Too many achievements or cosmetics.');
+  }
+  const equipped = {};
+  for (const slot of COSMETIC_SLOTS) {
+    const pick = Object.hasOwn(incoming.equipped, slot) ? incoming.equipped[slot] : stored.equipped[slot];
+    if (pick === undefined || pick === null) continue;
+    if (!cosmetics.includes(pick)) throw new HttpError(400, 'You can only wear cosmetics you own.');
+    equipped[slot] = pick;
+  }
+  return { unlocked, cosmetics, equipped };
+}
+
+function parseStoredProgress(text) {
+  try {
+    return cleanProgress(JSON.parse(text || '{}'));
+  } catch (err) {
+    return emptyProgress();
+  }
+}
+
+async function getProgress(request, env, headers) {
+  const { account } = await requireSession(request, env);
+  const row = await env.DB.prepare('SELECT progress FROM accounts WHERE id = ?').bind(account.id).first();
+  return json({ progress: parseStoredProgress(row && row.progress) }, 200, headers);
+}
+
+async function putProgress(request, env, headers) {
+  const { account } = await requireSession(request, env);
+  const body = await readJson(request);
+  const row = await env.DB.prepare('SELECT progress FROM accounts WHERE id = ?').bind(account.id).first();
+  if (!row) throw new HttpError(404, 'That account no longer exists.');
+  const merged = mergeProgress(parseStoredProgress(row.progress), cleanProgress(body.progress));
+  await env.DB.prepare('UPDATE accounts SET progress = ? WHERE id = ?').bind(JSON.stringify(merged), account.id).run();
+  return json({ progress: merged }, 200, headers);
+}
+
 // Slot numbers arrive as 1, 2 or 3. Anything else is a bad request, never a
 // silent write into some other slot.
 function parseSlot(value) {
@@ -393,6 +477,8 @@ async function route(request, env) {
     if (path === '/me' && request.method === 'GET') return await me(request, env, headers);
     if (path === '/me' && request.method === 'PATCH') return await renameMe(request, env, headers);
     if (path === '/me' && request.method === 'DELETE') return await deleteMe(request, env, headers);
+    if (path === '/progress' && request.method === 'GET') return await getProgress(request, env, headers);
+    if (path === '/progress' && request.method === 'PUT') return await putProgress(request, env, headers);
     if (path === '/save' && request.method === 'GET') return await getSave(request, env, headers);
     if (path === '/save' && request.method === 'PUT') return await putSave(request, env, headers);
     if (path === '/save' && request.method === 'DELETE') return await deleteSave(request, env, headers);

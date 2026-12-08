@@ -309,3 +309,56 @@ test('cloud save slots: three per account, deleted one at a time, and an old sin
   assert.equal((await app.call('DELETE', '/me', { password: 'castle-keep-2' }, bob)).status, 204);
   assert.equal(app.d1.db.prepare('SELECT COUNT(*) AS n FROM save_slots WHERE account_id = ?').get(bobId).n, 0);
 });
+
+test('achievement progress is private to its account, starts empty, and only grows', async () => {
+  const app = await createApp();
+  const alice = (await signup(app, 'AchAlice', 'castle-keep-1')).data.token;
+  const bob = (await signup(app, 'AchBob', 'castle-keep-2')).data.token;
+
+  assert.equal((await app.call('GET', '/progress')).status, 401);
+  assert.equal((await app.call('PUT', '/progress', { progress: {} })).status, 401);
+  assert.deepEqual((await app.call('GET', '/progress', undefined, alice)).data, { progress: { unlocked: {}, cosmetics: [], equipped: {} } });
+
+  const first = await app.call('PUT', '/progress', {
+    progress: { unlocked: { 'first-pickaxe': '2026-12-01T10:00:00.000Z' }, cosmetics: [] },
+  }, alice);
+  assert.equal(first.status, 200);
+  assert.deepEqual(Object.keys(first.data.progress.unlocked), ['first-pickaxe']);
+
+  // A later send adds unlocks and keeps the earliest time for an unlock it sees twice.
+  const second = await app.call('PUT', '/progress', {
+    progress: { unlocked: { 'first-pickaxe': '2026-12-05T10:00:00.000Z', 'hot-feet': '2026-12-06T10:00:00.000Z' }, cosmetics: ['cowboy-hat'] },
+  }, alice);
+  assert.equal(second.data.progress.unlocked['first-pickaxe'], '2026-12-01T10:00:00.000Z');
+  assert.equal(second.data.progress.unlocked['hot-feet'], '2026-12-06T10:00:00.000Z');
+  assert.deepEqual(second.data.progress.cosmetics, ['cowboy-hat']);
+
+  // A send with nothing new cannot take anything back.
+  const empty = await app.call('PUT', '/progress', { progress: { unlocked: {}, cosmetics: [] } }, alice);
+  assert.equal(Object.keys(empty.data.progress.unlocked).length, 2);
+  assert.deepEqual(empty.data.progress.cosmetics, ['cowboy-hat']);
+
+  // Bob sees none of Alice's progress.
+  assert.deepEqual((await app.call('GET', '/progress', undefined, bob)).data.progress.unlocked, {});
+});
+
+test('only owned cosmetics can be worn, in the three fixed slots', async () => {
+  const app = await createApp();
+  const token = (await signup(app, 'WearMe', 'castle-keep-1')).data.token;
+  assert.equal((await app.call('PUT', '/progress', { progress: { equipped: { head: 'cowboy-hat' } } }, token)).status, 400);
+  assert.equal((await app.call('PUT', '/progress', { progress: { equipped: { hat: 'cowboy-hat' } } }, token)).status, 400);
+  assert.equal((await app.call('PUT', '/progress', { progress: { cosmetics: ['Bad Id!'] } }, token)).status, 400);
+
+  const worn = await app.call('PUT', '/progress', {
+    progress: { cosmetics: ['cowboy-hat', 'mafia-shades'], equipped: { head: 'cowboy-hat', face: 'mafia-shades' } },
+  }, token);
+  assert.equal(worn.status, 200);
+  assert.deepEqual(worn.data.progress.equipped, { head: 'cowboy-hat', face: 'mafia-shades' });
+
+  // Taking a cosmetic off is allowed; wearing one the account lacks is not.
+  const off = await app.call('PUT', '/progress', { progress: { equipped: { head: null } } }, token);
+  assert.equal(off.data.progress.equipped.head, undefined);
+  assert.equal(off.data.progress.equipped.face, 'mafia-shades');
+  assert.equal((await app.call('PUT', '/progress', { progress: { equipped: { outfit: 'ghostbuster-uniform' } } }, token)).status, 400);
+});
+
