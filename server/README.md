@@ -64,6 +64,13 @@ https://your-game.onrender.com,http://localhost:8000
 Redeploy. Requests from other origins still get a response, but the browser will
 refuse to hand it to their page.
 
+## Upgrading an existing database (achievements)
+
+If your database was created before achievements, open the D1 console and run
+[`progress-migration.sql`](progress-migration.sql) once. It adds the `progress` column.
+Do not run it twice (SQLite reports the column already exists). New databases get the
+column from `schema.sql`.
+
 ## API
 
 All routes accept and return JSON. Private routes need `Authorization: Bearer <token>`.
