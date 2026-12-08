@@ -9984,3 +9984,62 @@ test('a full bag blocks FORGE until room opens, and the materials stay in the sl
   forgeFinishJob(g);
   assert.equal(bagHasNamed(g, 'Iron Sword'), true);
 });
+// ------------------------------------------------------------------ forge feedback
+// Counts how many times a canvas drawing call runs while fn() does.
+function countCanvasCalls(name, fn) {
+  const original = context[name];
+  let calls = 0;
+  context[name] = () => { calls++; };
+  try { fn(); } finally { context[name] = original; }
+  return calls;
+}
+
+test('a finished tool shows a banner that rises out of the forge and clears on the next action', () => {
+  const { g, e } = ironPourJob();
+  forgeFinishJob(g);
+  assert.equal(e['forge-result'].classList.contains('is-hidden'), false);
+  assert.equal(e['forge-result-title'].textContent, 'Iron Sword crafted!');
+  assert.match(e['forge-result-icon'].innerHTML, /<svg/, 'the tool icon is the same sprite as the inventory');
+  assert.match(e['forge-result'].className, /is-made/);
+  g.addItem('ironIngot', 1); g.placeForgeItem('ironIngot');
+  assert.equal(e['forge-result'].classList.contains('is-hidden'), true, 'the next action clears the banner');
+});
+
+test('a durability-reduced tool says so in the banner', () => {
+  const { g, e } = ironPourJob();
+  g.forgePourStart(); g.forgeStep(1.1); g.forgePourRelease();
+  assert.match(e['forge-result'].className, /is-worn/);
+  assert.match(e['forge-result-note'].textContent, /5 durability less/);
+});
+
+test('a failed craft shows a failure banner', () => {
+  const { g, e } = ironPourJob();
+  g.forgePourStart(); g.forgeStep(0.3); g.forgePourRelease();
+  assert.match(e['forge-result'].className, /is-failed/);
+  assert.equal(e['forge-result-title'].textContent, 'Craft failed');
+});
+
+test('Start over repaints the canvas at once, with no marks from the old attempt', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.addItem('stone', 3); g.openStation('forge');
+  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
+  g.selectForgeTool('piercing'); g.startForgeJob();
+  g.forgeSamplePoints.slice(0, 10).forEach(([x, y]) => g.forgeCarveAt(x, y));
+  assert.equal(g.forgeBench.carved.some(Boolean), true);
+  let arcs = -1;
+  const clears = countCanvasCalls('clearRect', () => { arcs = countCanvasCalls('arc', () => e['forge-reset'].click()); });
+  assert.ok(clears >= 1, 'the canvas is cleared during the reset');
+  assert.equal(arcs, 0, 'no carved dots are drawn after the reset');
+  assert.equal(g.forgeBench.carved.some(Boolean), false);
+  assert.equal(e['forge-canvas'].classList.contains('forge-wipe'), true);
+});
+
+test('moving the pointer off the forge canvas does not end a pour', () => {
+  const { g, e } = ironPourJob();
+  g.forgePourStart(); g.forgeStep(0.7);
+  e['forge-canvas'].dispatch('pointerleave', {});
+  assert.ok(g.forgeBench.job, 'the job is still running');
+  assert.equal(g.forgeBench.pouring, true);
+  e['forge-canvas'].dispatch('pointerup', {});
+  assert.equal(g.forgeBench.job, null, 'letting go ends the pour');
+});

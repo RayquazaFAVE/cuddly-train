@@ -790,6 +790,10 @@
     forgeCanvas: document.getElementById('forge-canvas'),
     forgeReset: document.getElementById('forge-reset'),
     forgeBack: document.getElementById('forge-back'),
+    forgeResult: document.getElementById('forge-result'),
+    forgeResultIcon: document.getElementById('forge-result-icon'),
+    forgeResultTitle: document.getElementById('forge-result-title'),
+    forgeResultNote: document.getElementById('forge-result-note'),
     forgeMercury: document.getElementById('forge-mercury'),
     forgeMercuryCount: document.getElementById('forge-mercury-count'),
     upgradeMercury: document.getElementById('upgrade-mercury'),
@@ -3378,7 +3382,7 @@
     }
     forgeSamplePoints.push(FORGE_CARVE_PATH[FORGE_CARVE_PATH.length - 1]);
   })();
-  const forgeBench = { items: [], option: null, job: null, drawing: false, lastCarve: null, carved: [], level: 0, pouring: false, running: false, last: 0 };
+  const forgeBench = { items: [], option: null, job: null, drawing: false, lastCarve: null, carved: [], level: 0, pouring: false, running: false, last: 0, result: null, shownResult: null };
 
   function forgeOpen() { return !!level && level.isBase && state.mode === 'station' && state.openStation === 'forge'; }
 
@@ -3415,7 +3419,7 @@
     const family = forgeFamily(itemKey);
     if (!family || countItem(itemKey) < 1) return false;
     if (forgeBench.items.length && forgeFamily(forgeBench.items[0]) !== family) return false;
-    removeItem(itemKey, 1); forgeBench.items.push(itemKey); syncBag(); refreshStation();
+    removeItem(itemKey, 1); forgeBench.items.push(itemKey); forgeBench.result = null; syncBag(); refreshStation();
     return true;
   }
 
@@ -3423,7 +3427,7 @@
   function takeForgeItem(index) {
     if (!forgeOpen() || forgeBench.job || !forgeBench.items[index]) return false;
     if (addItem(forgeBench.items[index], 1)) return false;
-    forgeBench.items.splice(index, 1); syncBag(); refreshStation();
+    forgeBench.items.splice(index, 1); forgeBench.result = null; syncBag(); refreshStation();
     return true;
   }
 
@@ -3434,7 +3438,7 @@
 
   function selectForgeTool(option) {
     if (!forgeOpen() || forgeBench.job || !forgeToolOptions(forgeFamily(forgeBench.items[0])).includes(option)) return false;
-    forgeBench.option = option; refreshStation();
+    forgeBench.option = option; forgeBench.result = null; refreshStation();
     return true;
   }
 
@@ -3496,6 +3500,7 @@
     if (!toolKey(family, kind, weaponClass)) return false;
     if (inventory.indexOf(null) < 0) { el.forgeHint.textContent = 'Make room in your bag for the tool first.'; refreshStation(); return false; }
     forgeBench.job = { family, kind, weaponClass, items: forgeBench.items };
+    forgeBench.result = null;
     forgeBench.items = [];
     forgeBench.carved = forgeSamplePoints.map(() => false);
     forgeBench.level = 0; forgeBench.pouring = false; forgeBench.drawing = false; forgeBench.lastCarve = null;
@@ -3506,32 +3511,44 @@
     return true;
   }
 
-  // Restarts the carve or the pour without spending the materials.
+  // Restarts the carve or the pour without spending the materials. The canvas is
+  // repainted at once, so no marks from the old attempt stay on screen.
   function forgeResetJob() {
     const job = forgeBench.job;
     if (!job) return false;
     forgeBench.carved = forgeSamplePoints.map(() => false);
-    forgeBench.level = 0; forgeBench.pouring = false; forgeBench.lastCarve = null;
+    forgeBench.level = 0; forgeBench.pouring = false; forgeBench.drawing = false; forgeBench.lastCarve = null;
     el.forgeJobHint.textContent = forgeJobText(job.family);
+    drawForgeJob();
+    el.forgeCanvas.classList.remove('forge-wipe');
+    void el.forgeCanvas.offsetWidth;
+    el.forgeCanvas.classList.add('forge-wipe');
     refreshStation();
     return true;
   }
 
   // Ends a job. 'made' and 'worn' add the tool to the bag ('worn' has less durability).
   // 'failed' loses one material and returns the other two. 'back' keeps everything in the forge.
+  // Each outcome sets the result banner, which shows until the next action.
   function forgeFinish(outcome, message = '') {
     const job = forgeBench.job;
     if (!job) return false;
     forgeBench.job = null; forgeBench.drawing = false; forgeBench.pouring = false; forgeBench.lastCarve = null;
+    forgeBench.result = null;
     const free = inventory.indexOf(null);
+    const key = toolKey(job.family, job.kind, job.weaponClass);
     if (outcome === 'made' || outcome === 'worn') {
       if (free >= 0) {
-        const key = toolKey(job.family, job.kind, job.weaponClass);
+        const worn = outcome === 'worn';
         const tool = makeTool(job.family, job.kind, false, job.weaponClass);
-        if (outcome === 'worn') tool.durability = Math.max(1, tool.durability - FORGE_WORN_DURABILITY);
+        if (worn) tool.durability = Math.max(1, tool.durability - FORGE_WORN_DURABILITY);
         inventory[free] = tool;
         syncBag(); Sound.forge();
-        el.forgeHint.textContent = outcome === 'worn'
+        forgeBench.result = {
+          tone: worn ? 'worn' : 'made', def: ITEMS[key], title: `${ITEMS[key].name} crafted!`,
+          note: worn ? `The pour missed the green bar, so it has ${FORGE_WORN_DURABILITY} durability less.` : 'Open your inventory to equip it.',
+        };
+        el.forgeHint.textContent = worn
           ? `Crafted ${ITEMS[key].name}, but the pour missed the green bar: ${FORGE_WORN_DURABILITY} durability lower.`
           : `Crafted ${ITEMS[key].name}. Open your inventory to equip it.`;
         refreshStation();
@@ -3543,6 +3560,10 @@
       // One material is lost. Two go back to the bag, or stay in the forge if the bag is full.
       forgeBench.items = job.items.slice(0, 2).filter((item) => addItem(item, 1) > 0);
       syncBag();
+      forgeBench.result = {
+        tone: 'failed', def: null, title: 'Craft failed',
+        note: 'One material was lost. The other two are back in your bag (or the forge, if the bag is full).',
+      };
       el.forgeHint.textContent = `${message} The craft failed and one material was lost.`;
     } else {
       forgeBench.items = job.items;
@@ -3556,12 +3577,12 @@
   function leaveForge() {
     if (forgeBench.job) forgeFinish('back');
     returnForgeItems();
-    forgeBench.option = null;
+    forgeBench.option = null; forgeBench.result = null;
   }
 
   // For run ends that discard the inventory: nothing goes back to the bag.
   function clearForgeBench() {
-    forgeBench.items = []; forgeBench.job = null; forgeBench.option = null;
+    forgeBench.items = []; forgeBench.job = null; forgeBench.option = null; forgeBench.result = null; forgeBench.shownResult = null;
     forgeBench.drawing = false; forgeBench.pouring = false;
   }
 
@@ -3623,6 +3644,20 @@
     ctx2.fillStyle = '#ffb347'; ctx2.fillRect(g.x, yOf(forgeBench.level), g.width, g.bottom - yOf(forgeBench.level));
   }
 
+  // The finished tool rises out of the forge under a clear banner. The icon and text are
+  // only rebuilt when a new result appears, so the rise plays once.
+  function renderForgeResult() {
+    const result = forgeBench.result;
+    el.forgeResult.classList.toggle('is-hidden', !result);
+    if (!result) { forgeBench.shownResult = null; return; }
+    if (forgeBench.shownResult === result) return;
+    forgeBench.shownResult = result;
+    el.forgeResult.className = `forge-result is-${result.tone}`;
+    el.forgeResultIcon.innerHTML = result.def ? toolIconMarkup(result.def) : '✕';
+    el.forgeResultTitle.textContent = result.title;
+    el.forgeResultNote.textContent = result.note;
+  }
+
   function refreshForgeBench() {
     if (!el.forgeSlots) return;
     const onJob = !!forgeBench.job;
@@ -3630,6 +3665,7 @@
     const options = forgeToolOptions(family);
     if (!options.includes(forgeBench.option)) forgeBench.option = null;
     el.forgePlace.classList.toggle('is-hidden', onJob);
+    renderForgeResult();
     el.forgeJob.classList.toggle('is-hidden', !onJob);
 
     el.forgeSlots.innerHTML = '';
@@ -12726,6 +12762,7 @@
   bind(el.forgeCanvas, 'pointerdown', (e) => {
     const job = forgeBench.job;
     if (!job) return;
+    if (e && e.target && e.target.setPointerCapture && e.pointerId !== undefined) e.target.setPointerCapture(e.pointerId);
     const [x, y] = forgeCanvasPoint(e);
     if (job.family === 'stone') { forgeBench.drawing = true; forgeBench.lastCarve = null; forgeCarveTo(x, y); }
     else forgePourStart();
@@ -12735,7 +12772,8 @@
     const [x, y] = forgeCanvasPoint(e);
     forgeCarveTo(x, y);
   });
-  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+  // Only letting go ends a pour or a carve. Leaving the canvas does not.
+  for (const type of ['pointerup', 'pointercancel']) {
     bind(el.forgeCanvas, type, () => { forgeBench.drawing = false; forgePourRelease(); });
   }
   bind(el.tradeAxolotl, 'click', sellAxolotl);

@@ -1715,3 +1715,18 @@ kbd {
 .forge-canvas { display: block; width: 100%; max-width: 320px; height: auto; margin: 6px auto; border-radius: 8px; border: 1px solid #394450; background: #1f252c; touch-action: none; cursor: crosshair; }
 .forge-job-actions { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
 
+/* Forge result: the finished tool rises out of the forge under a clear banner */
+.forge-result { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid #8ce09a; background: rgba(140, 224, 154, .12); animation: forge-result-in .35s ease-out; }
+.forge-result.is-worn { border-color: #ffb347; background: rgba(255, 179, 71, .12); }
+.forge-result.is-failed { border-color: #e07a7a; background: rgba(224, 122, 122, .12); }
+.forge-result-icon { flex: 0 0 auto; width: 52px; height: 52px; display: grid; place-items: center; font-size: 40px; line-height: 1; color: #f5e1bb; animation: forge-rise .8s cubic-bezier(.2, 1.4, .4, 1) both; }
+.forge-result.is-failed .forge-result-icon { color: #e07a7a; animation-name: forge-result-in; }
+.forge-result-text { display: grid; gap: 2px; min-width: 0; }
+.forge-result-text strong { font-size: 16px; color: #f5e1bb; }
+.forge-result-text small { font-size: 12px; color: #c9d4db; }
+.forge-canvas.forge-wipe { animation: forge-wipe .35s ease-out; }
+@keyframes forge-rise { 0% { transform: translateY(44px) scale(.3); opacity: 0; } 55% { opacity: 1; } 100% { transform: none; opacity: 1; } }
+@keyframes forge-result-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes forge-wipe { from { filter: brightness(1.9); } to { filter: none; } }
+@media (prefers-reduced-motion: reduce) { .forge-result, .forge-result-icon, .forge-canvas.forge-wipe { animation: none; } }
+
