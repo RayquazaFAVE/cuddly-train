@@ -10025,3 +10025,114 @@ test('Start over and Back to forge are removed from the forge', () => {
   assert.equal(e['forge-back'], undefined);
   g.closeStation();
 });
+
+test('an achievement unlocks once, shows a toast, and wears its cosmetic in an empty slot', () => {
+  const { game: g, elements: e } = newToolRun();
+  assert.equal(g.unlockAchievement('yeehaw'), true);
+  assert.equal(g.unlockAchievement('yeehaw'), false, 'a second unlock does nothing');
+  assert.ok(g.achProgress.unlocked.yeehaw, 'the unlock time is recorded');
+  assert.deepEqual([...g.achProgress.cosmetics], ['cowboy-hat']);
+  assert.equal(g.achProgress.equipped.head, 'cowboy-hat', 'the first reward is worn at once');
+  assert.match(e.toast.textContent, /YEEEEHAW!/);
+});
+
+test('an unlocked cosmetic does not replace what is already worn', () => {
+  const { game: g } = newToolRun();
+  g.unlockAchievement('notoriety');
+  g.unlockAchievement('hardcore-miner');
+  assert.equal(g.achProgress.equipped.head, 'miner-hat');
+  g.unlockAchievement('yeehaw');
+  assert.equal(g.achProgress.equipped.head, 'miner-hat', 'the worn hat stays on');
+  assert.ok(g.achProgress.cosmetics.includes('cowboy-hat'), 'the new hat is still owned');
+});
+
+test('equipping needs an unlocked cosmetic in its own slot, and null takes it off', () => {
+  const { game: g } = newToolRun();
+  assert.equal(g.equipCosmetic('head', 'cowboy-hat').ok, false, 'not owned yet');
+  g.unlockAchievement('yeehaw');
+  assert.equal(g.equipCosmetic('face', 'cowboy-hat').ok, false, 'a hat cannot go on the face');
+  assert.equal(g.equipCosmetic('nose', 'cowboy-hat').ok, false, 'unknown slots are refused');
+  assert.equal(g.equipCosmetic('head', null).ok, true);
+  assert.equal(g.achProgress.equipped.head, undefined, 'null clears the slot');
+  g.unlockAchievement('notoriety');
+  assert.equal(g.equipCosmetic('face', 'mafia-shades').ok, true);
+  assert.equal(g.achProgress.equipped.face, 'mafia-shades');
+});
+
+test('crafting a slashing weapon unlocks Knight of the Round Table', () => {
+  const { g } = ironPourJob();
+  forgeFinishJob(g);
+  assert.ok(g.achProgress.unlocked['round-table'], 'the poured sword unlocks the achievement');
+  assert.equal(g.achProgress.unlocked.kabob, undefined, 'other weapon classes stay locked');
+});
+
+test('crafting a pickaxe unlocks I yearned for the mines', () => {
+  const { game: g } = newToolRun();
+  g.achievementsForCraft({ kind: 'pickaxe', family: 'stone', weaponClass: 'slashing' });
+  assert.ok(g.achProgress.unlocked['first-pickaxe']);
+});
+
+test('Notoriety counts ten enemies on a stage, and leaving the stage resets the count', () => {
+  const { game: g } = newToolRun();
+  g.enterLevel('stage1');
+  for (let i = 0; i < 9; i++) g.countStageKill();
+  assert.equal(g.achProgress.unlocked.notoriety, undefined);
+  g.enterLevel('stage2');
+  g.countStageKill();
+  assert.equal(g.achRunState.stageKills, 1, 'the count started over on the new stage');
+  assert.equal(g.achProgress.unlocked.notoriety, undefined);
+});
+
+test('Notoriety resets on death', () => {
+  const { game: g } = newToolRun();
+  g.enterLevel('stage1');
+  for (let i = 0; i < 9; i++) g.countStageKill();
+  g.die();
+  assert.equal(g.achRunState.stageKills, 0);
+  g.countStageKill();
+  assert.equal(g.achProgress.unlocked.notoriety, undefined, 'one kill after death is not ten');
+});
+
+test('Hardcore Miner counts pickaxe breaks for the current run only', () => {
+  const { game: g } = newToolRun();
+  g.enterLevel('stage1');
+  for (let i = 0; i < 4; i++) g.countPickaxeBreak();
+  g.die();
+  assert.equal(g.achRunState.pickaxesBroken, 4, 'a death is not a new run');
+  g.countPickaxeBreak();
+  assert.ok(g.achProgress.unlocked['hardcore-miner'], 'five breaks in one run unlock it');
+});
+
+test('a new run starts the pickaxe count at zero', () => {
+  const { game: g } = newToolRun();
+  for (let i = 0; i < 4; i++) g.countPickaxeBreak();
+  g.startGame();
+  assert.equal(g.achRunState.pickaxesBroken, 0);
+  for (let i = 0; i < 4; i++) g.countPickaxeBreak();
+  assert.equal(g.achProgress.unlocked['hardcore-miner'], undefined, 'four breaks in the new run are not five');
+});
+
+test('dying to dynamite or a Magma Puddle unlocks its achievement, and an ordinary death does not', () => {
+  const { game: g } = newToolRun();
+  g.enterLevel('stage1');
+  g.die();
+  assert.equal(g.achProgress.unlocked.kablooie, undefined);
+  assert.equal(g.achProgress.unlocked['hot-feet'], undefined);
+  g.setDeathCause('dynamite'); g.die(); g.setDeathCause(null);
+  assert.ok(g.achProgress.unlocked.kablooie, 'dynamite death unlocks Kablooie!');
+  g.setDeathCause('magmaPuddle'); g.die(); g.setDeathCause(null);
+  assert.ok(g.achProgress.unlocked['hot-feet'], 'puddle death unlocks Hot Feet');
+});
+
+test('a worn cosmetic is drawn on the miner without errors', () => {
+  const { game: g } = newToolRun();
+  g.enterLevel('stage1');
+  g.unlockAchievement('hardcore-miner');
+  g.unlockAchievement('notoriety');
+  g.unlockAchievement('who-you-gonna-call');
+  g.equipCosmetic('outfit', 'ghostbuster-uniform');
+  assert.equal(g.achProgress.equipped.outfit, 'ghostbuster-uniform');
+  assert.doesNotThrow(() => g.drawPlayer(0, 0));
+  g.equipCosmetic('head', 'miner-hat');
+  assert.doesNotThrow(() => g.drawPlayer(0, 0));
+});

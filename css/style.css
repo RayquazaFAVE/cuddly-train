@@ -1727,3 +1727,7 @@ kbd {
 @keyframes forge-result-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .forge-result, .forge-result-icon { animation: none; } }
 
+/* Achievements and cosmetics on the profile panel */
+.dlc-row.is-unlocked span { color: #f5e1bb; }
+.dlc-row span { font-size: 12px; line-height: 1.35; }
+.profile-section label { display: grid; gap: 4px; font-size: 12px; }

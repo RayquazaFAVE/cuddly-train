@@ -495,6 +495,256 @@
     }
   }
 
+  /* ------------------------------------------------------------ achievements
+     Achievements unlock cosmetics. Progress belongs to the account: on the
+     server for cloud accounts, otherwise in the account record on this device.
+     Progress only grows: unlocks and cosmetics are never removed. Run counters
+     (pickaxes broken, enemies defeated on this stage) reset on a new run, a stage
+     change, a death or leaving the game. A save records them, so reloading a save
+     cannot reset them. */
+  const ACHIEVEMENTS = [
+    { id: 'first-pickaxe', name: 'I yearned for the mines...', trigger: 'Craft your first pickaxe' },
+    { id: 'yeehaw', name: 'YEEEEHAW!', trigger: 'Defeat a Prospector', reward: 'cowboy-hat' },
+    { id: 'kablooie', name: 'Kablooie!', trigger: "Die to a Prospector's Dynamite" },
+    { id: 'hammer-time', name: 'Hammer Time!', trigger: 'Craft a smashing weapon' },
+    { id: 'round-table', name: 'Knight of the Round Table', trigger: 'Craft a slashing weapon' },
+    { id: 'kabob', name: 'Kabob', trigger: 'Craft a piercing weapon' },
+    { id: 'getting-dizzy', name: 'Getting Dizzy?', trigger: 'Reach Stage 7' },
+    { id: 'hardcore-miner', name: 'Hardcore Miner', trigger: 'Break 5 pickaxes in one run', reward: 'miner-hat' },
+    { id: 'notoriety', name: 'Notoriety', trigger: 'Defeat 10 enemies on one stage without leaving or dying', reward: 'mafia-shades' },
+    { id: 'dep-dark', name: 'Dep Dark', trigger: 'Defeat the Warden of Darkness' },
+    { id: 'who-you-gonna-call', name: 'Who you gonna call?', trigger: 'Defeat a Ghost less than 30 seconds after it spawns', hidden: true, reward: 'ghostbuster-uniform' },
+    { id: 'kick-while-down', name: "Way to kick a man while he's down", trigger: 'Defeat a Golem or any of its variants while it is deactivated' },
+    { id: 'hot-feet', name: 'Hot Feet', trigger: 'Die to a Magma Puddle' },
+    { id: 'ultimate-transformation', name: 'Ultimate Transformation', trigger: 'Defeat the Warden of Magma and unlock the Scorching Evolution ability' },
+    { id: 'down-with-the-beast', name: 'Down with the Beast', trigger: 'Kill a Magma Serpent', reward: 'magma-serpent-hat' },
+  ];
+  const COSMETICS = {
+    'cowboy-hat': { name: 'Cowboy Hat', slot: 'head' },
+    'miner-hat': { name: 'Special Miner Hat', slot: 'head' },
+    'magma-serpent-hat': { name: 'Magma Serpent Hat', slot: 'head' },
+    'mafia-shades': { name: 'Mafia Shades', slot: 'face' },
+    'ghostbuster-uniform': { name: 'Ghostbuster Uniform', slot: 'outfit' },
+  };
+  const COSMETIC_SLOTS = ['head', 'face', 'outfit'];
+
+  function emptyAchievementProgress() { return { unlocked: {}, cosmetics: [], equipped: {} }; }
+  function freshAchRun() { return { pickaxesBroken: 0, stageKills: 0 }; }
+
+  let achProgress = emptyAchievementProgress(); // the signed-in account's, or this session's while signed out
+  let achAccountKey = null;                     // which account achProgress belongs to (null = signed out)
+  let achRun = freshAchRun();
+  let achDeathCause = null;                     // set around a hit that can kill: 'dynamite' or 'magmaPuddle'
+
+  // Reads a progress record defensively: a damaged record should not break the game.
+  function normalizeAchievementProgress(p) {
+    const source = p && typeof p === 'object' ? p : {};
+    return {
+      unlocked: source.unlocked && typeof source.unlocked === 'object' ? source.unlocked : {},
+      cosmetics: Array.isArray(source.cosmetics) ? source.cosmetics : [],
+      equipped: source.equipped && typeof source.equipped === 'object' ? source.equipped : {},
+    };
+  }
+
+  // Combines two records. Unlocks keep their earliest time. An item worn must still be owned and in its slot.
+  function mergeAchievementProgress(base, extra) {
+    const a = normalizeAchievementProgress(base), b = normalizeAchievementProgress(extra);
+    const unlocked = { ...a.unlocked };
+    for (const [id, when] of Object.entries(b.unlocked)) {
+      if (!unlocked[id] || Date.parse(when) < Date.parse(unlocked[id])) unlocked[id] = when;
+    }
+    const cosmetics = [...new Set([...a.cosmetics, ...b.cosmetics])].filter((id) => Object.hasOwn(COSMETICS, id));
+    const equipped = {};
+    for (const slot of COSMETIC_SLOTS) {
+      const pick = Object.hasOwn(b.equipped, slot) ? b.equipped[slot] : a.equipped[slot];
+      if (pick && cosmetics.includes(pick) && COSMETICS[pick].slot === slot) equipped[slot] = pick;
+    }
+    return { unlocked, cosmetics, equipped };
+  }
+
+  function persistAchievements() {
+    if (!account) return;
+    if (account.cloud) {
+      if (!cloudToken) return;
+      const key = account.id;
+      cloudRequest('/progress', { method: 'PUT', body: { progress: achProgress } })
+        .then((data) => {
+          if (achAccountKey !== key) return;
+          achProgress = mergeAchievementProgress(achProgress, data.progress);
+          refreshAchievementUI();
+        })
+        .catch(() => { /* offline: the progress stays in this session and is sent with the next unlock */ });
+      return;
+    }
+    try {
+      const list = readAccountStore();
+      const record = list.find((entry) => entry.id === account.id);
+      if (!record) return;
+      record.progress = achProgress;
+      writeAccountStore(list);
+    } catch (err) {
+      // Blocked or full storage: the unlock still holds for this session.
+    }
+  }
+
+  // Runs whenever the signed-in account changes. An account loads its own progress.
+  // Progress made while signed out joins the first account that signs in.
+  function syncAchievementAccount() {
+    const key = account ? account.id : null;
+    if (key === achAccountKey) return;
+    const carry = achAccountKey === null ? achProgress : emptyAchievementProgress();
+    achAccountKey = key;
+    if (!account) {
+      achProgress = emptyAchievementProgress();
+      refreshAchievementUI();
+      return;
+    }
+    if (account.cloud) {
+      achProgress = mergeAchievementProgress(emptyAchievementProgress(), carry);
+      refreshAchievementUI();
+      if (!cloudToken) return;
+      cloudRequest('/progress')
+        .then((data) => {
+          if (achAccountKey !== key) return;
+          achProgress = mergeAchievementProgress(data.progress, carry);
+          refreshAchievementUI();
+          if (carry.unlocked && Object.keys(carry.unlocked).length) persistAchievements();
+        })
+        .catch(() => { /* offline: the account's saved progress shows once the server answers */ });
+      return;
+    }
+    const record = readAccountStore().find((entry) => entry.id === key);
+    achProgress = mergeAchievementProgress(record ? record.progress : null, carry);
+    refreshAchievementUI();
+    persistAchievements();
+  }
+
+  function unlockAchievement(id) {
+    const def = ACHIEVEMENTS.find((entry) => entry.id === id);
+    if (!def || achProgress.unlocked[id]) return false;
+    achProgress.unlocked[id] = new Date().toISOString();
+    if (def.reward && !achProgress.cosmetics.includes(def.reward)) {
+      achProgress.cosmetics.push(def.reward);
+      const slot = COSMETICS[def.reward].slot;
+      if (!achProgress.equipped[slot]) achProgress.equipped[slot] = def.reward;
+    }
+    showToast(`Achievement: ${def.name}${def.reward ? ` · ${COSMETICS[def.reward].name} unlocked` : ''}`, 4);
+    persistAchievements();
+    refreshAchievementUI();
+    return true;
+  }
+
+  // Wears an unlocked cosmetic in its slot, or takes the slot's item off with null.
+  function equipCosmetic(slot, id) {
+    if (!COSMETIC_SLOTS.includes(slot)) return { ok: false, error: 'Unknown slot.' };
+    if (id === null) {
+      delete achProgress.equipped[slot];
+    } else {
+      if (!achProgress.cosmetics.includes(id) || COSMETICS[id].slot !== slot) return { ok: false, error: 'You have not unlocked that.' };
+      achProgress.equipped[slot] = id;
+    }
+    persistAchievements();
+    refreshAchievementUI();
+    return { ok: true };
+  }
+
+  // Every enemy defeated on the current stage counts toward Notoriety.
+  function countStageKill() {
+    achRun.stageKills += 1;
+    if (achRun.stageKills >= 10) unlockAchievement('notoriety');
+  }
+
+  function countPickaxeBreak() {
+    achRun.pickaxesBroken += 1;
+    if (achRun.pickaxesBroken >= 5) unlockAchievement('hardcore-miner');
+  }
+
+  function achievementsForCraft(job) {
+    if (job.kind === 'pickaxe') unlockAchievement('first-pickaxe');
+    else if (job.weaponClass === 'smashing') unlockAchievement('hammer-time');
+    else if (job.weaponClass === 'slashing') unlockAchievement('round-table');
+    else if (job.weaponClass === 'piercing') unlockAchievement('kabob');
+  }
+
+  function achievementRunForSave() {
+    return achRun.pickaxesBroken || achRun.stageKills
+      ? { pickaxesBroken: achRun.pickaxesBroken, stageKills: achRun.stageKills } : null;
+  }
+
+  function refreshAchievementUI() {
+    if (!el.profileAchievements) return;
+    el.profileAchievements.innerHTML = '';
+    for (const def of ACHIEVEMENTS) {
+      const when = achProgress.unlocked[def.id];
+      const hidden = def.hidden && !when;
+      const row = document.createElement('div');
+      row.className = `dlc-row${when ? ' is-unlocked' : ''}`;
+      const label = document.createElement('span');
+      const reward = def.reward ? ` · Reward: ${COSMETICS[def.reward].name}` : '';
+      label.textContent = `${when ? '✓ ' : ''}${hidden ? '???' : def.name} — ${hidden ? 'Hidden achievement' : def.trigger}${reward}`;
+      row.appendChild(label);
+      el.profileAchievements.appendChild(row);
+    }
+    const selects = { head: el.cosmeticHead, face: el.cosmeticFace, outfit: el.cosmeticOutfit };
+    for (const slot of COSMETIC_SLOTS) {
+      const select = selects[slot];
+      if (!select) continue;
+      select.innerHTML = '';
+      const none = document.createElement('option');
+      none.value = ''; none.textContent = 'None';
+      select.appendChild(none);
+      for (const id of achProgress.cosmetics) {
+        if (COSMETICS[id].slot !== slot) continue;
+        const option = document.createElement('option');
+        option.value = id; option.textContent = COSMETICS[id].name;
+        select.appendChild(option);
+      }
+      select.value = achProgress.equipped[slot] || '';
+    }
+  }
+
+  // Cosmetics are drawn procedurally on the miner. The outfit is drawn under the head.
+  function drawOutfitOverlay() {
+    if (achProgress.equipped.outfit !== 'ghostbuster-uniform') return;
+    ctx.fillStyle = '#c9c2a4';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-9, -7, 18, 15, 5);
+    else ctx.rect(-9, -7, 18, 15);
+    ctx.fill();
+    ctx.fillStyle = '#7a1f1f'; ctx.fillRect(-9, -7, 18, 2.5);
+    ctx.fillStyle = '#5c6b73'; ctx.fillRect(-2.5, -2, 5, 4);
+  }
+
+  function drawCosmeticHats() {
+    const hat = achProgress.equipped.head;
+    if (!hat) return;
+    ctx.save();
+    if (hat === 'cowboy-hat') {
+      ctx.fillStyle = '#8b5a2b';
+      ctx.beginPath(); ctx.ellipse(0, -14, 13, 3.4, 0, 0, TAU); ctx.fill();
+      ctx.fillRect(-6, -24, 12, 10);
+      ctx.fillStyle = '#3d2412'; ctx.fillRect(-6, -17, 12, 2.5);
+    } else if (hat === 'miner-hat') {
+      ctx.fillStyle = '#d7412f';
+      ctx.beginPath(); ctx.arc(0, -13, 8.6, Math.PI, TAU); ctx.fill();
+      ctx.fillRect(-8.6, -13, 17.2, 2.2);
+      ctx.fillStyle = '#fff6d5'; ctx.beginPath(); ctx.arc(0, -17, 1.8, 0, TAU); ctx.fill();
+    } else if (hat === 'magma-serpent-hat') {
+      ctx.fillStyle = '#3a1a10'; ctx.fillRect(-7.5, -17, 15, 3);
+      ctx.fillStyle = '#ff7a2a';
+      ctx.beginPath(); ctx.moveTo(-7, -17); ctx.quadraticCurveTo(-14, -26, -9, -29); ctx.quadraticCurveTo(-8, -23, -4, -17); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(7, -17); ctx.quadraticCurveTo(14, -26, 9, -29); ctx.quadraticCurveTo(8, -23, 4, -17); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawCosmeticFace() {
+    if (achProgress.equipped.face !== 'mafia-shades') return;
+    ctx.fillStyle = '#0d0d10';
+    ctx.fillRect(-6.5, -12, 13, 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)'; ctx.fillRect(-5, -11.2, 3, 1);
+  }
+
   /* -------------------------------------------------------------- balance */
 
   const BALANCE = {
@@ -792,6 +1042,10 @@
     forgeResultIcon: document.getElementById('forge-result-icon'),
     forgeResultTitle: document.getElementById('forge-result-title'),
     forgeResultNote: document.getElementById('forge-result-note'),
+    profileAchievements: document.getElementById('profile-achievements'),
+    cosmeticHead: document.getElementById('cosmetic-head'),
+    cosmeticFace: document.getElementById('cosmetic-face'),
+    cosmeticOutfit: document.getElementById('cosmetic-outfit'),
     forgeMercury: document.getElementById('forge-mercury'),
     forgeMercuryCount: document.getElementById('forge-mercury-count'),
     upgradeMercury: document.getElementById('upgrade-mercury'),
@@ -2943,6 +3197,7 @@
     if (kind === 'sword' && magmaWardenActive()) return;
     tool.durability -= 1;
     if (tool.durability <= 0) {
+      if (kind === 'pickaxe') countPickaxeBreak();
       equipment[kind] = null;
       showToast(`${ITEMS[tool.item].name} broke. Equip another in your inventory.`);
     }
@@ -3526,6 +3781,7 @@
         if (worn) tool.durability = Math.max(1, tool.durability - FORGE_WORN_DURABILITY);
         inventory[free] = tool;
         syncBag(); Sound.forge();
+        achievementsForCraft(job);
         forgeBench.result = {
           tone: worn ? 'worn' : 'made', def: ITEMS[key], title: `${ITEMS[key].name} crafted!`,
           note: worn ? `The pour missed the green bar, so it has ${FORGE_WORN_DURABILITY} durability less.` : 'Open your inventory to equip it.',
@@ -4195,7 +4451,7 @@
     });
     if (mole.hp <= 0) {
       mole.dead = true;
-      state.molesSlain += 1;
+      state.molesSlain += 1; countStageKill();
       Sound.moleDie();
       burst(mole.x, mole.y, 14, ['#9b765d', '#d8bc96', '#d2e2e7'], 150, 0.5, 0.12);
     }
@@ -4217,7 +4473,7 @@
     if (spider.hp > 0) return;
     spider.dead = true;
     if (spider.crabock) state.crabocksSlain += 1;
-    else state.spidersSlain += 1;
+    else state.spidersSlain += 1; countStageKill();
     Sound.slimeDie();
     burst(spider.x, spider.y, 12, spider.crabock ? ['#514a5b', '#8b718d', '#d0b6d1'] : ['#59465f', '#a88192', '#dfc9c0'], 140, 0.45, 0.1);
   }
@@ -4229,7 +4485,7 @@
     floaters.push({ x: ghost.x, y: ghost.y - ghost.r - 12, text: String(amount),
       color: '#d9fbff', life: 0.7, maxLife: 0.7, vy: -52 });
     if (ghost.hp > 0) return;
-    ghost.dead = true; state.ghostsSlain += 1;
+    ghost.dead = true; state.ghostsSlain += 1; if (ghost.born !== undefined && state.time - ghost.born < 30) unlockAchievement('who-you-gonna-call'); countStageKill();
     Sound.slimeDie();
     burst(ghost.x, ghost.y, 14, ['#b5eff0', '#dffbff', '#94bfcb'], 105, 0.6, 0.1);
   }
@@ -4244,7 +4500,7 @@
     floaters.push({ x: digger.x, y: digger.y - digger.r - 15, text: String(amount),
       color: '#fff0c0', life: 0.7, maxLife: 0.7, vy: -52 });
     if (digger.hp > 0) return;
-    digger.dead = true; state.graveDiggersSlain += 1;
+    digger.dead = true; state.graveDiggersSlain += 1; countStageKill();
     Sound.moleDie();
     burst(digger.x, digger.y, 14, ['#716956', '#b3a687', '#e0d9c0'], 120, 0.5, 0.1);
   }
@@ -4259,7 +4515,7 @@
     if (skeleton.hp > 0) return;
     skeleton.dead = true;
     if (skeleton.kind === 'skeleton') state.skeletonsSlain += 1;
-    else state.infectedSkeletonsSlain += 1;
+    else state.infectedSkeletonsSlain += 1; countStageKill();
     Sound.moleDie();
     burst(skeleton.x, skeleton.y, 14, ['#d2dcc0', '#8ba289', '#7dcb86'], 120, 0.5, 0.1);
   }
@@ -4280,7 +4536,7 @@
     });
     if (golem.hp > 0) return;
     golem.dead = true;
-    state.golemsSlain += 1;
+    state.golemsSlain += 1; if (golem.disabled > 0) unlockAchievement('kick-while-down'); countStageKill();
     Sound.moleDie();
     burst(golem.x, golem.y, 16, golem.mercury ? ['#79a9b0', '#bce9e9', '#f4ffff'] : ['#766e65', '#b6a99a', '#e4b285'], 150, 0.55, 0.14);
     // Ground loot belongs to the current area, survives a full bag, and is
@@ -4319,7 +4575,7 @@
     if (prospector.hp > 0) return;
 
     prospector.dead = true;
-    state.prospectorsSlain += 1;
+    state.prospectorsSlain += 1; unlockAchievement('yeehaw'); countStageKill();
     Sound.moleDie();
     burst(prospector.x, prospector.y, 14, ['#d4a465', '#f5cf61', '#d9e2e7'], 150, 0.5, 0.12);
     // The haul is not credited directly: it becomes level-owned ground loot,
@@ -4333,7 +4589,7 @@
 
   function killSlime(s) {
     s.dead = true;
-    state.slimesSlain += 1;
+    state.slimesSlain += 1; countStageKill();
     Sound.slimeDie();
     burst(s.x, s.y, 14, [s.color, shade(s.color, 1.25), '#ffffff'], 170, 0.55, 0.14);
 
@@ -4916,7 +5172,7 @@
     });
     if (scorpion.hp > 0) return;
     scorpion.dead = true;
-    state.scorpionsSlain += 1;
+    state.scorpionsSlain += 1; countStageKill();
     Sound.slimeDie();
     burst(scorpion.x, scorpion.y, 12, ['#3b2118', '#ff7a3d', '#ffd08a'], 140, 0.45, 0.1);
   }
@@ -5256,7 +5512,7 @@
 
   function makeGhost(x, y) {
     return { ...freshEnemyPoison(), kind: 'ghost', x, y, r: BALANCE.ghostRadius,
-      hp: BALANCE.ghostHp, maxHp: BALANCE.ghostHp, dmg: BALANCE.ghostDamage,
+      born: state.time, hp: BALANCE.ghostHp, maxHp: BALANCE.ghostHp, dmg: BALANCE.ghostDamage,
       speed: BALANCE.ghostChaseSpeed, detect: BALANCE.ghostDetect,
       dead: false, flash: 0, attackCd: 0, knockX: 0, knockY: 0,
       wanderAngle: rand(0, TAU), wanderTimer: rand(0.5, 2), bob: rand(0, TAU),
@@ -5748,7 +6004,7 @@
       color: '#f1d5ff', life: 0.7, maxLife: 0.7, vy: -52 });
     if (boss.hp <= 0) {
       boss.dead = true;
-      state.wardenDefeated = true;
+      state.wardenDefeated = true; unlockAchievement('dep-dark'); countStageKill();
       state.voidPowerTime = state.voidPowerCooldown = 0;
       burst(boss.x, boss.y, 36, ['#be80ed', '#8c4bb9', '#f4d4ff'], 180, 1, 0.12);
       warden = null;
@@ -6016,7 +6272,7 @@
   function defeatMagmaWarden(boss) {
     const rematch = state.magmaWardenDefeated;
     boss.dead = true;
-    state.magmaWardenDefeated = true;
+    state.magmaWardenDefeated = true; unlockAchievement('ultimate-transformation'); countStageKill();
     magmaWarden = null;
     clearMagmaFx();
     burst(boss.x, boss.y, 40, ['#ffb070', '#ff5a1f', '#fff0c8'], 200, 1, 0.12);
@@ -6107,7 +6363,7 @@
       p.time -= dt;
       if (state.mode === 'playing' && Math.hypot(player.x - p.x, player.y - p.y) <= T.poolRadius) {
         state.hp = Math.max(0, state.hp - T.poolDps * dt);
-        if (state.hp <= 0) die();
+        if (state.hp <= 0) { achDeathCause = 'magmaPuddle'; die(); achDeathCause = null; }
       }
     }
     fx.pools = fx.pools.filter((p) => p.time > 0);
@@ -6550,7 +6806,7 @@
     floaters.push({ x: serpent.x, y: serpent.y - TS, text: String(amount),
       color: '#ffd9a8', life: 0.7, maxLife: 0.7, vy: -52 });
     if (serpent.hp > 0) return;
-    serpent.dead = true;
+    serpent.dead = true; unlockAchievement('down-with-the-beast'); countStageKill();
     level.serpents = level.serpents.filter((s) => s !== serpent);
     burst(serpent.x, serpent.y, 18, ['#ff7a2a', '#ffd08a'], 140, 0.6, 0.1);
     Sound.rockBreak();
@@ -7126,7 +7382,7 @@
         shake(0.8);
         const px = Math.floor(player.x / TS), py = Math.floor(player.y / TS);
         if (Math.abs(px - fx) <= 1 && Math.abs(py - fy) <= 1) {
-          hurtPlayer(BALANCE.fireBombDamage, Math.atan2(player.y - y, player.x - x), true);
+          achDeathCause = 'dynamite'; hurtPlayer(BALANCE.fireBombDamage, Math.atan2(player.y - y, player.x - x), true); achDeathCause = null;
           if (state.mode !== 'playing') return;
         }
         continue;
@@ -7149,7 +7405,7 @@
         // Blasts bypass ordinary contact invulnerability; the same-tile hit
         // must always be fatal, even immediately after another attack.
         const amount = Math.round(BALANCE.playerMaxHp * damageFraction);
-        hurtPlayer(amount, Math.atan2(player.y - y, player.x - x), true);
+        achDeathCause = 'dynamite'; hurtPlayer(amount, Math.atan2(player.y - y, player.x - x), true); achDeathCause = null;
         if (state.mode !== 'playing') return;
       }
     }
@@ -7455,6 +7711,8 @@
   }
 
   function enterLevel(id, message) {
+    if (!level || level.id !== id) achRun.stageKills = 0;
+    if (id === 'stage7') unlockAchievement('getting-dizzy');
     const prev = level;
     if (id === 'stage1' && !levels.stage1) levels.stage1 = buildStage1();
     if (id === 'stage2' && !levels.stage2) levels.stage2 = buildStage2();
@@ -9637,6 +9895,8 @@
     else ctx.rect(-9, -7, 18, 15);
     ctx.fill();
 
+    drawOutfitOverlay();
+
     // head
     ctx.fillStyle = player.hurtFlash > 0 ? '#ffb3b3' : '#e9b58d';
     ctx.beginPath();
@@ -9655,6 +9915,9 @@
     ctx.beginPath();
     ctx.arc(player.faceX * 5.5, -10 + player.faceY * 2, 2.6, 0, TAU);
     ctx.fill();
+
+    drawCosmeticHats();
+    drawCosmeticFace();
 
     // Only draw a held tool when one is actually equipped.
     ctx.save();
@@ -10673,6 +10936,7 @@
   }
 
   function refreshAccountUI() {
+    syncAchievementAccount();
     syncCloudSaveCache();
     if (!el.accountOpen) return;
     const signedIn = !!account;
@@ -10939,6 +11203,7 @@
     setProfileMessage('', false);
     renderProfileSaves();
     refreshProfileDlcs();
+    refreshAchievementUI();
   }
 
   function openProfile() {
@@ -11036,6 +11301,7 @@
   }
 
   function startGame() {
+    achRun = freshAchRun();
     cancelSaveConfirmation(false);
     clearTouchMove();
     resumedStage13Exit = false;
@@ -11177,6 +11443,10 @@
   }
 
   function die() {
+    if (achDeathCause === 'dynamite') unlockAchievement('kablooie');
+    if (achDeathCause === 'magmaPuddle') unlockAchievement('hot-feet');
+    achDeathCause = null;
+    achRun.stageKills = 0;
     endScorchingEvolution();
     // Credit items already on their way before the death penalty is applied.
     settleFlyingPickups(level);
@@ -11435,6 +11705,7 @@
         gold: traderUnlocked.gold, aluminum: traderUnlocked.aluminum },
       areas,
       ...(Object.keys(saveDlcState()).length ? { dlcs: saveDlcState() } : {}),
+      ...(achievementRunForSave() ? { achievementRun: achievementRunForSave() } : {}),
       warden: warden ? Object.fromEntries(WARDEN_SAVE_FIELDS.map((field) => [field, warden[field]])) : null,
       enemies: {
         slimes: slimes.filter((e) => !e.dead).map((e) => snapshotEnemy(e, 'slime')),
@@ -11974,6 +12245,11 @@
 
     const savedState = saveObject(data.state), stats = saveObject(savedState.stats);
     // Saves record the DLCs they were played with. The account must own each one.
+    // Run counters from the save. A save without them starts the counts at zero.
+    const savedRun = data.achievementRun === undefined ? null : saveObject(data.achievementRun);
+    const checkCount = (value) => { if (!Number.isInteger(value) || value < 0 || value > 100000) saveError(); return value; };
+    const nextAchRun = savedRun
+      ? { pickaxesBroken: checkCount(savedRun.pickaxesBroken), stageKills: checkCount(savedRun.stageKills) } : freshAchRun();
     const savedDlcs = data.dlcs === undefined ? {} : saveObject(data.dlcs), nextDlcs = {};
     for (const id of Object.keys(savedDlcs)) {
       const entry = dlcCatalogEntry(id);
@@ -12002,6 +12278,7 @@
       wardenDefeated: data.version >= 6 ? saveBoolean(savedState.wardenDefeated) : false,
       magmaWardenDefeated: data.version >= 20 ? saveBoolean(savedState.magmaWardenDefeated) : false,
       dlcs: nextDlcs,
+      achievementRun: nextAchRun,
       voidPowerTime: data.version >= 6 ? saveNumber(savedState.voidPowerTime, 0, BALANCE.voidPowerDuration) : 0,
       voidPowerCooldown: data.version >= 6 ? saveNumber(savedState.voidPowerCooldown, 0, BALANCE.voidPowerCooldown) : 0,
       invuln: saveNumber(savedState.invuln, 0), cooldown: saveNumber(savedState.cooldown, 0),
@@ -12221,6 +12498,7 @@
     state.wardenDefeated = saved.state.wardenDefeated;
     state.magmaWardenDefeated = saved.state.magmaWardenDefeated;
     state.dlcs = saved.state.dlcs;
+    achRun = saved.state.achievementRun;
     state.voidPowerTime = saved.state.voidPowerTime;
     state.voidPowerCooldown = saved.state.voidPowerCooldown;
     state.invuln = saved.state.invuln;
@@ -12740,6 +13018,9 @@
   bind(el.equipSword, 'click', () => useEquipmentSlot('sword'));
   bind(el.upgradeMercury, 'click', upgradeMercurySword);
   bind(el.forgeGo, 'click', startForgeJob);
+  bind(el.cosmeticHead, 'change', () => equipCosmetic('head', el.cosmeticHead.value || null));
+  bind(el.cosmeticFace, 'change', () => equipCosmetic('face', el.cosmeticFace.value || null));
+  bind(el.cosmeticOutfit, 'change', () => equipCosmetic('outfit', el.cosmeticOutfit.value || null));
   bind(el.forgeCanvas, 'pointerdown', (e) => {
     const job = forgeBench.job;
     if (!job) return;
@@ -12922,6 +13203,10 @@
     sellPolishedGem,
     craftTool,
     placeForgeItem, takeForgeItem, selectForgeTool, startForgeJob, forgeCarveAt,
+    unlockAchievement, countStageKill, countPickaxeBreak, equipCosmetic, syncAchievementAccount, persistAchievements,
+    achievementsForCraft, ACHIEVEMENTS, COSMETICS, die, useTool, makeGhost, drawPlayer, startGame,
+    get achProgress() { return achProgress; }, get achRunState() { return achRun; },
+    setDeathCause(cause) { achDeathCause = cause; },
     forgeStep, forgePourStart, forgePourRelease, forgeBench, forgeSamplePoints,
     upgradeMercurySword,
     equipment, TOOL_MATERIALS, makeTool, maxToolUses,
