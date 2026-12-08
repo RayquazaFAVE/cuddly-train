@@ -9944,33 +9944,6 @@ test('the Melter melts everything loaded in one click, leaving only what is unma
   assert.equal(g.state.mode, 'playing');
 });
 
-test('Start over keeps the materials, and Back returns them to the forge', () => {
-  const { game: g, elements: e } = newToolRun();
-  g.addItem('stone', 3); g.openStation('forge');
-  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
-  g.selectForgeTool('piercing'); g.startForgeJob();
-  g.forgeCarveAt(...g.forgeSamplePoints[0]);
-  assert.equal(g.forgeBench.carved.some(Boolean), true);
-  e['forge-reset'].click();
-  assert.equal(g.forgeBench.carved.some(Boolean), false, 'the carving restarts');
-  assert.ok(g.forgeBench.job);
-  assert.equal(g.countItem('stone'), 0, 'the job never spent the materials');
-  e['forge-back'].click();
-  assert.equal(g.forgeBench.job, null);
-  assert.equal(g.forgeBench.items.length, 3, 'Back keeps them in the forge');
-  assert.equal(e['forge-place'].classList.contains('is-hidden'), false);
-});
-
-test('closing the forge mid-job returns the materials to the bag', () => {
-  const { game: g } = newToolRun();
-  g.addItem('stone', 3); g.openStation('forge');
-  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
-  g.selectForgeTool('piercing'); g.startForgeJob();
-  g.closeStation();
-  assert.equal(g.forgeBench.job, null);
-  assert.equal(g.countItem('stone'), 3);
-});
-
 test('a full bag blocks FORGE until room opens, and the materials stay in the slots', () => {
   const { game: g, elements: e } = newToolRun();
   g.addItem('ironIngot', 5); g.addItem('stone', 19 * 99); g.openStation('forge');
@@ -10019,21 +9992,6 @@ test('a failed craft shows a failure banner', () => {
   assert.equal(e['forge-result-title'].textContent, 'Craft failed');
 });
 
-test('Start over repaints the canvas at once, with no marks from the old attempt', () => {
-  const { game: g, elements: e } = newToolRun();
-  g.addItem('stone', 3); g.openStation('forge');
-  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
-  g.selectForgeTool('piercing'); g.startForgeJob();
-  g.forgeSamplePoints.slice(0, 10).forEach(([x, y]) => g.forgeCarveAt(x, y));
-  assert.equal(g.forgeBench.carved.some(Boolean), true);
-  let arcs = -1;
-  const clears = countCanvasCalls('clearRect', () => { arcs = countCanvasCalls('arc', () => e['forge-reset'].click()); });
-  assert.ok(clears >= 1, 'the canvas is cleared during the reset');
-  assert.equal(arcs, 0, 'no carved dots are drawn after the reset');
-  assert.equal(g.forgeBench.carved.some(Boolean), false);
-  assert.equal(e['forge-canvas'].classList.contains('forge-wipe'), true);
-});
-
 test('moving the pointer off the forge canvas does not end a pour', () => {
   const { g, e } = ironPourJob();
   g.forgePourStart(); g.forgeStep(0.7);
@@ -10042,4 +10000,28 @@ test('moving the pointer off the forge canvas does not end a pour', () => {
   assert.equal(g.forgeBench.pouring, true);
   e['forge-canvas'].dispatch('pointerup', {});
   assert.equal(g.forgeBench.job, null, 'letting go ends the pour');
+});
+
+test('leaving the forge mid-craft costs one material, and nothing is left to retry with', () => {
+  const { game: g } = newToolRun();
+  g.addItem('stone', 3); g.openStation('forge');
+  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
+  g.selectForgeTool('piercing'); g.startForgeJob();
+  g.closeStation();
+  assert.equal(g.forgeBench.job, null);
+  assert.equal(g.countItem('stone'), 2, 'one of the three is lost, two return to the bag');
+  g.openStation('forge');
+  assert.equal(g.forgeBench.items.length, 0, 'the slots are empty, so there is nothing to retry with');
+  assert.equal(g.startForgeJob(), false, 'a new craft needs new materials');
+  g.closeStation();
+});
+
+test('Start over and Back to forge are removed from the forge', () => {
+  const { game: g, elements: e } = newToolRun();
+  g.addItem('stone', 3); g.openStation('forge');
+  for (let i = 0; i < 3; i++) g.placeForgeItem('stone');
+  g.selectForgeTool('piercing'); g.startForgeJob();
+  assert.equal(e['forge-reset'], undefined);
+  assert.equal(e['forge-back'], undefined);
+  g.closeStation();
 });

@@ -495,7 +495,7 @@ Basalt mix for Stone tools; melt each metal before crafting its tools). Choose a
 press **FORGE**. Stone tools carve along the dotted line. Metal tools pour into the mold:
 release in the small green bar for full durability, in the wider bar for a tool 5 durability
 lower. Releasing outside the wider bar, or spilling, fails: one material is lost and two come
-back to your bag. Closing the forge returns anything still in its slots to your bag.
+back to your bag. Closing the forge returns anything still in its slots to your bag, but leaving mid-craft (Close or Escape) counts as a failed craft: one material is lost. There is no retry without spending materials.
 
 | Material | Cost per tool | Uses | Sword damage | Mining strength |
 | --- | --- | ---: | ---: | --- |

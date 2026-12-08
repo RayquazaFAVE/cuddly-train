@@ -788,8 +788,6 @@
     forgeGo: document.getElementById('forge-go'),
     forgeJobHint: document.getElementById('forge-job-hint'),
     forgeCanvas: document.getElementById('forge-canvas'),
-    forgeReset: document.getElementById('forge-reset'),
-    forgeBack: document.getElementById('forge-back'),
     forgeResult: document.getElementById('forge-result'),
     forgeResultIcon: document.getElementById('forge-result-icon'),
     forgeResultTitle: document.getElementById('forge-result-title'),
@@ -3409,8 +3407,8 @@
   }
 
   function forgeJobText(family) {
-    return family === 'stone' ? 'Drag along the dotted line to carve the stone head.'
-      : 'Hold on the mold to pour. Release in the green bar for full durability; the wider bar costs 5.';
+    return family === 'stone' ? 'Drag along the dotted line to carve the stone head. Leaving now loses a material.'
+      : 'Hold on the mold to pour. Release in the green bar for full durability; the wider bar costs 5. Leaving now loses a material.';
   }
 
   // Moves one bag item into the next free forge slot.
@@ -3511,22 +3509,6 @@
     return true;
   }
 
-  // Restarts the carve or the pour without spending the materials. The canvas is
-  // repainted at once, so no marks from the old attempt stay on screen.
-  function forgeResetJob() {
-    const job = forgeBench.job;
-    if (!job) return false;
-    forgeBench.carved = forgeSamplePoints.map(() => false);
-    forgeBench.level = 0; forgeBench.pouring = false; forgeBench.drawing = false; forgeBench.lastCarve = null;
-    el.forgeJobHint.textContent = forgeJobText(job.family);
-    drawForgeJob();
-    el.forgeCanvas.classList.remove('forge-wipe');
-    void el.forgeCanvas.offsetWidth;
-    el.forgeCanvas.classList.add('forge-wipe');
-    refreshStation();
-    return true;
-  }
-
   // Ends a job. 'made' and 'worn' add the tool to the bag ('worn' has less durability).
   // 'failed' loses one material and returns the other two. 'back' keeps everything in the forge.
   // Each outcome sets the result banner, which shows until the next action.
@@ -3573,9 +3555,10 @@
     return false;
   }
 
-  // Closing the forge returns anything still held to the bag.
+  // Leaving the forge mid-craft (Close, Escape or the station button) is a failed craft:
+  // one material is lost and the rest return to the bag. There is no free retry.
   function leaveForge() {
-    if (forgeBench.job) forgeFinish('back');
+    if (forgeBench.job) forgeFinish('failed', 'You left the forge mid-craft.');
     returnForgeItems();
     forgeBench.option = null; forgeBench.result = null;
   }
@@ -12757,8 +12740,6 @@
   bind(el.equipSword, 'click', () => useEquipmentSlot('sword'));
   bind(el.upgradeMercury, 'click', upgradeMercurySword);
   bind(el.forgeGo, 'click', startForgeJob);
-  bind(el.forgeReset, 'click', forgeResetJob);
-  bind(el.forgeBack, 'click', () => forgeFinish('back', 'Back at the forge. Your materials are still in the slots.'));
   bind(el.forgeCanvas, 'pointerdown', (e) => {
     const job = forgeBench.job;
     if (!job) return;
@@ -12940,7 +12921,7 @@
     polishGem,
     sellPolishedGem,
     craftTool,
-    placeForgeItem, takeForgeItem, selectForgeTool, startForgeJob, forgeResetJob, forgeCarveAt,
+    placeForgeItem, takeForgeItem, selectForgeTool, startForgeJob, forgeCarveAt,
     forgeStep, forgePourStart, forgePourRelease, forgeBench, forgeSamplePoints,
     upgradeMercurySword,
     equipment, TOOL_MATERIALS, makeTool, maxToolUses,
