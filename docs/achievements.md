@@ -28,7 +28,7 @@
 14. **"Ultimate Transformation"** - Defeat the Warden of Magma and unlock the Scorching Evolution ability
 15. **"Down with the Beast"** - Kill a Magma Serpent
 
-## Open questions
+## Rules for counted achievements
 
-- #8 "Break 5 pickaxes": counted per run, or across all runs on the account?
-- #9 "10 enemies on one stage": should it count all enemy types, and does a stage reset when you leave it?
+- **#8 Hardcore Miner (5 pickaxes):** counted per run. The 5 breaks must happen in one run; counts do not carry over between runs.
+- **#9 Notoriety (10 enemies):** counts any enemy type on one stage. The count resets when you leave the stage, leave the game, or die.
