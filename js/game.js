@@ -12496,6 +12496,8 @@
     selectedInventory = null; discardArmed = false;
     state.elevatorUnlocked = saved.state.elevatorUnlocked;
     state.wardenDefeated = saved.state.wardenDefeated;
+    // Saves made before achievements existed still record the victory, so the achievement is granted here.
+    if (saved.state.wardenDefeated) unlockAchievement('dep-dark');
     state.magmaWardenDefeated = saved.state.magmaWardenDefeated;
     state.dlcs = saved.state.dlcs;
     achRun = saved.state.achievementRun;

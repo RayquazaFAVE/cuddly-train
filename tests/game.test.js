@@ -10136,3 +10136,21 @@ test('a worn cosmetic is drawn on the miner without errors', () => {
   g.equipCosmetic('head', 'miner-hat');
   assert.doesNotThrow(() => g.drawPlayer(0, 0));
 });
+
+test('loading a save that already beat the Warden of Darkness unlocks Dep Dark', () => {
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'pre-caverns-victory-v6.json'), 'utf8');
+  const loaded = createGame({ autoStart: false });
+  assert.equal(loaded.game.achProgress.unlocked['dep-dark'], undefined, 'nothing is unlocked before the load');
+  loaded.game.loadSaveText(text);
+  assert.equal(loaded.game.state.wardenDefeated, true);
+  assert.ok(loaded.game.achProgress.unlocked['dep-dark'], 'the old victory counts');
+});
+
+test('a save without the Darkness victory does not unlock Dep Dark', () => {
+  const { game: g } = newToolRun();
+  g.enterLevel('stage1');
+  const restored = createGame({ autoStart: false });
+  restored.game.loadSaveText(JSON.stringify({ ...comparableSave(g), savedAt: new Date().toISOString() }));
+  assert.equal(restored.game.state.wardenDefeated, false);
+  assert.equal(restored.game.achProgress.unlocked['dep-dark'], undefined);
+});
