@@ -534,6 +534,7 @@
   let achProgress = emptyAchievementProgress(); // the signed-in account's, or this session's while signed out
   let achAccountKey = null;                     // which account achProgress belongs to (null = signed out)
   let achRun = freshAchRun();
+  let achSaveCount = 0;                         // newest save wins; older replies never clear a newer on-device copy
   let achDeathCause = null;                     // set around a hit that can kill: 'dynamite' or 'magmaPuddle'
 
   // Reads a progress record defensively: a damaged record should not break the game.
@@ -562,18 +563,51 @@
     return { unlocked, cosmetics, equipped };
   }
 
+  // A copy kept on this device until the server confirms it, so an unlock survives a failed save.
+  const PENDING_ACHIEVEMENTS_KEY = 'cuddly-train.achievements-pending.v1';
+  function writePendingAchievements(id, progress) {
+    try {
+      if (storageAvailable()) window.localStorage.setItem(PENDING_ACHIEVEMENTS_KEY, JSON.stringify({ id, progress }));
+    } catch (err) { /* storage full or blocked: the server copy is still tried */ }
+  }
+  function readPendingAchievements(id) {
+    try {
+      if (!storageAvailable()) return null;
+      const raw = window.localStorage.getItem(PENDING_ACHIEVEMENTS_KEY);
+      if (!raw) return null;
+      const entry = JSON.parse(raw);
+      return entry && entry.id === id ? normalizeAchievementProgress(entry.progress) : null;
+    } catch (err) { return null; }
+  }
+  // Clears the copy only when it still holds exactly what the server just confirmed, so a newer unlock is never lost.
+  function clearPendingAchievements(id, confirmedJson) {
+    try {
+      const raw = storageAvailable() ? window.localStorage.getItem(PENDING_ACHIEVEMENTS_KEY) : null;
+      if (!raw) return;
+      const entry = JSON.parse(raw);
+      if (entry.id === id && JSON.stringify(entry.progress) === confirmedJson) window.localStorage.removeItem(PENDING_ACHIEVEMENTS_KEY);
+    } catch (err) { /* nothing to clear */ }
+  }
+
   function persistAchievements() {
     if (!account) return;
     if (account.cloud) {
-      if (!cloudToken) return;
       const key = account.id;
-      cloudRequest('/progress', { method: 'PUT', body: { progress: achProgress } })
+      writePendingAchievements(key, achProgress);
+      if (!cloudToken) return;
+      const save = ++achSaveCount;
+      const sentJson = JSON.stringify(achProgress);
+      cloudRequest('/progress', { method: 'PUT', body: { progress: JSON.parse(sentJson) } })
         .then((data) => {
+          if (save === achSaveCount) clearPendingAchievements(key, sentJson);
           if (achAccountKey !== key) return;
           achProgress = mergeAchievementProgress(achProgress, data.progress);
           refreshAchievementUI();
         })
-        .catch(() => { /* offline: the progress stays in this session and is sent with the next unlock */ });
+        .catch((err) => {
+          if (achAccountKey !== key) return;
+          showToast(`Achievements are only saved on this device for now: ${err.message}`, 5);
+        });
       return;
     }
     try {
@@ -606,11 +640,15 @@
       cloudRequest('/progress')
         .then((data) => {
           if (achAccountKey !== key) return;
-          achProgress = mergeAchievementProgress(data.progress, carry);
+          const pending = readPendingAchievements(key);
+          achProgress = mergeAchievementProgress(mergeAchievementProgress(data.progress, carry), pending || emptyAchievementProgress());
           refreshAchievementUI();
-          if (carry.unlocked && Object.keys(carry.unlocked).length) persistAchievements();
+          if (pending || (carry.unlocked && Object.keys(carry.unlocked).length)) persistAchievements();
         })
-        .catch(() => { /* offline: the account's saved progress shows once the server answers */ });
+        .catch((err) => {
+          if (achAccountKey !== key) return;
+          showToast(`Could not load your achievements from the account server: ${err.message}`, 5);
+        });
       return;
     }
     const record = readAccountStore().find((entry) => entry.id === key);
@@ -628,7 +666,8 @@
       const slot = COSMETICS[def.reward].slot;
       if (!achProgress.equipped[slot]) achProgress.equipped[slot] = def.reward;
     }
-    showToast(`Achievement: ${def.name}${def.reward ? ` · ${COSMETICS[def.reward].name} unlocked` : ''}`, 4);
+    const reward = def.reward ? ` · ${COSMETICS[def.reward].name} unlocked` : '';
+    showToast(`Achievement: ${def.name}${reward}${account ? '' : ' · sign in to keep it'}`, 4);
     persistAchievements();
     refreshAchievementUI();
     return true;

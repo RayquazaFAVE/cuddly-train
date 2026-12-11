@@ -7791,7 +7791,7 @@ function cloudGame(options = {}) {
     autoStart: false,
     storage,
     cloud: { url: 'https://cloud.test' },
-    fetch: createCloudFetch(env),
+    fetch: options.fetch || createCloudFetch(env),
   });
   return { ...created, d1, env, storage };
 }
@@ -10153,4 +10153,39 @@ test('a save without the Darkness victory does not unlock Dep Dark', () => {
   restored.game.loadSaveText(JSON.stringify({ ...comparableSave(g), savedAt: new Date().toISOString() }));
   assert.equal(restored.game.state.wardenDefeated, false);
   assert.equal(restored.game.achProgress.unlocked['dep-dark'], undefined);
+});
+
+test('an achievement unlocked on a cloud account is still there after a reload', async () => {
+  const storage = createMemoryStorage();
+  const first = cloudGame({ storage });
+  await first.game.cloudSignUp('AchKid', 'stratus99');
+  first.game.unlockAchievement('yeehaw');
+  await waitFor(() => first.game.achProgress.unlocked.yeehaw);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const reload = cloudGame({ d1: first.d1, storage });
+  await waitFor(() => reload.game.account && reload.game.account.username === 'AchKid');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(reload.game.achProgress.unlocked.yeehaw, 'the unlock came back from the server');
+  assert.equal(reload.game.achProgress.equipped.head, 'cowboy-hat', 'the worn cosmetic came back too');
+});
+
+test('an unsaved cloud achievement is kept on the device and sent after the next sign-in', async () => {
+  const { createCloudFetch } = require('./support/d1');
+  const storage = createMemoryStorage();
+  const first = cloudGame({ storage });
+  await first.game.cloudSignUp('LostKid', 'stratus99');
+  await new Promise((resolve) => setTimeout(resolve, 50)); // let the first session finish its own sync before the next one starts
+  const working = createCloudFetch({ DB: first.d1, ALLOWED_ORIGINS: '' });
+  const down = (url, opts = {}) => (opts.method === 'PUT' && String(url).endsWith('/progress'))
+    ? Promise.reject(new TypeError('server missing')) : working(url, opts);
+  const offline = cloudGame({ d1: first.d1, storage, fetch: down });
+  await waitFor(() => offline.game.account && offline.game.account.username === 'LostKid');
+  offline.game.unlockAchievement('hot-feet');
+  await waitFor(() => /only saved on this device/.test(offline.elements.toast.textContent));
+  assert.ok(storage.getItem('cuddly-train.achievements-pending.v1'), 'the unlock is kept on the device');
+  const reload = cloudGame({ d1: first.d1, storage });
+  await waitFor(() => reload.game.account && reload.game.account.username === 'LostKid');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(reload.game.achProgress.unlocked['hot-feet'], 'the unsaved unlock is sent after sign-in');
+  assert.equal(storage.getItem('cuddly-train.achievements-pending.v1'), null, 'and the device copy is cleared once the server has it');
 });
