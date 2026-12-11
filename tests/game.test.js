@@ -10053,7 +10053,7 @@ test('equipping needs an unlocked cosmetic in its own slot, and null takes it of
   assert.equal(g.equipCosmetic('face', 'cowboy-hat').ok, false, 'a hat cannot go on the face');
   assert.equal(g.equipCosmetic('nose', 'cowboy-hat').ok, false, 'unknown slots are refused');
   assert.equal(g.equipCosmetic('head', null).ok, true);
-  assert.equal(g.achProgress.equipped.head, undefined, 'null clears the slot');
+  assert.equal(g.achProgress.equipped.head, null, 'null clears the slot');
   g.unlockAchievement('notoriety');
   assert.equal(g.equipCosmetic('face', 'mafia-shades').ok, true);
   assert.equal(g.achProgress.equipped.face, 'mafia-shades');
@@ -10188,4 +10188,34 @@ test('an unsaved cloud achievement is kept on the device and sent after the next
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.ok(reload.game.achProgress.unlocked['hot-feet'], 'the unsaved unlock is sent after sign-in');
   assert.equal(storage.getItem('cuddly-train.achievements-pending.v1'), null, 'and the device copy is cleared once the server has it');
+});
+
+test('taking a cosmetic off stays off after a reload', async () => {
+  const storage = createMemoryStorage();
+  const first = cloudGame({ storage });
+  await first.game.cloudSignUp('HatOff', 'stratus99');
+  first.game.unlockAchievement('yeehaw');
+  first.game.equipCosmetic('head', null);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const reload = cloudGame({ d1: first.d1, storage });
+  await waitFor(() => reload.game.account && reload.game.account.username === 'HatOff');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(reload.game.achProgress.unlocked.yeehaw, 'the achievement is still earned');
+  assert.ok(!reload.game.achProgress.equipped.head, 'the hat stays off');
+});
+
+test('earned achievements stay on screen when the account server cannot answer on reload', async () => {
+  const { createCloudFetch } = require('./support/d1');
+  const storage = createMemoryStorage();
+  const first = cloudGame({ storage });
+  await first.game.cloudSignUp('CacheKid', 'stratus99');
+  first.game.unlockAchievement('kablooie');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const working = createCloudFetch({ DB: first.d1, ALLOWED_ORIGINS: '' });
+  const noProgress = (url, opts = {}) => String(url).endsWith('/progress')
+    ? Promise.reject(new TypeError('server missing')) : working(url, opts);
+  const reload = cloudGame({ d1: first.d1, storage, fetch: noProgress });
+  await waitFor(() => reload.game.account && reload.game.account.username === 'CacheKid');
+  await waitFor(() => /Could not load your achievements/.test(reload.elements.toast.textContent));
+  assert.ok(reload.game.achProgress.unlocked.kablooie, 'the last known progress is still shown');
 });

@@ -564,30 +564,35 @@
   }
 
   // A copy kept on this device until the server confirms it, so an unlock survives a failed save.
+  // The cache holds the last progress the account server confirmed, so the panel still shows it when the server cannot answer.
   const PENDING_ACHIEVEMENTS_KEY = 'cuddly-train.achievements-pending.v1';
-  function writePendingAchievements(id, progress) {
+  const CACHED_ACHIEVEMENTS_KEY = 'cuddly-train.achievements-cache.v1';
+  function writeAchievementCopy(storageKey, id, progress) {
     try {
-      if (storageAvailable()) window.localStorage.setItem(PENDING_ACHIEVEMENTS_KEY, JSON.stringify({ id, progress }));
+      if (storageAvailable()) window.localStorage.setItem(storageKey, JSON.stringify({ id, progress }));
     } catch (err) { /* storage full or blocked: the server copy is still tried */ }
   }
-  function readPendingAchievements(id) {
+  function readAchievementCopy(storageKey, id) {
     try {
       if (!storageAvailable()) return null;
-      const raw = window.localStorage.getItem(PENDING_ACHIEVEMENTS_KEY);
+      const raw = window.localStorage.getItem(storageKey);
       if (!raw) return null;
       const entry = JSON.parse(raw);
       return entry && entry.id === id ? normalizeAchievementProgress(entry.progress) : null;
     } catch (err) { return null; }
   }
-  // Clears the copy only when it still holds exactly what the server just confirmed, so a newer unlock is never lost.
-  function clearPendingAchievements(id, confirmedJson) {
+  // Clears a copy only when it still holds exactly what the server just confirmed, so a newer unlock is never lost.
+  function clearAchievementCopy(storageKey, id, confirmedJson) {
     try {
-      const raw = storageAvailable() ? window.localStorage.getItem(PENDING_ACHIEVEMENTS_KEY) : null;
+      const raw = storageAvailable() ? window.localStorage.getItem(storageKey) : null;
       if (!raw) return;
       const entry = JSON.parse(raw);
-      if (entry.id === id && JSON.stringify(entry.progress) === confirmedJson) window.localStorage.removeItem(PENDING_ACHIEVEMENTS_KEY);
+      if (entry.id === id && JSON.stringify(entry.progress) === confirmedJson) window.localStorage.removeItem(storageKey);
     } catch (err) { /* nothing to clear */ }
   }
+  const writePendingAchievements = (id, progress) => writeAchievementCopy(PENDING_ACHIEVEMENTS_KEY, id, progress);
+  const readPendingAchievements = (id) => readAchievementCopy(PENDING_ACHIEVEMENTS_KEY, id);
+  const clearPendingAchievements = (id, json) => clearAchievementCopy(PENDING_ACHIEVEMENTS_KEY, id, json);
 
   function persistAchievements() {
     if (!account) return;
@@ -602,6 +607,7 @@
           if (save === achSaveCount) clearPendingAchievements(key, sentJson);
           if (achAccountKey !== key) return;
           achProgress = mergeAchievementProgress(achProgress, data.progress);
+          writeAchievementCopy(CACHED_ACHIEVEMENTS_KEY, key, data.progress);
           refreshAchievementUI();
         })
         .catch((err) => {
@@ -642,11 +648,17 @@
           if (achAccountKey !== key) return;
           const pending = readPendingAchievements(key);
           achProgress = mergeAchievementProgress(mergeAchievementProgress(data.progress, carry), pending || emptyAchievementProgress());
+          writeAchievementCopy(CACHED_ACHIEVEMENTS_KEY, key, data.progress);
           refreshAchievementUI();
           if (pending || (carry.unlocked && Object.keys(carry.unlocked).length)) persistAchievements();
         })
         .catch((err) => {
           if (achAccountKey !== key) return;
+          // Show what this device last knew, plus anything not yet sent, instead of an empty panel.
+          const cached = readAchievementCopy(CACHED_ACHIEVEMENTS_KEY, key);
+          const pending = readPendingAchievements(key);
+          achProgress = mergeAchievementProgress(mergeAchievementProgress(achProgress, cached || emptyAchievementProgress()), pending || emptyAchievementProgress());
+          refreshAchievementUI();
           showToast(`Could not load your achievements from the account server: ${err.message}`, 5);
         });
       return;
@@ -677,7 +689,7 @@
   function equipCosmetic(slot, id) {
     if (!COSMETIC_SLOTS.includes(slot)) return { ok: false, error: 'Unknown slot.' };
     if (id === null) {
-      delete achProgress.equipped[slot];
+      achProgress.equipped[slot] = null; // null tells the server to clear the slot, not keep the old item
     } else {
       if (!achProgress.cosmetics.includes(id) || COSMETICS[id].slot !== slot) return { ok: false, error: 'You have not unlocked that.' };
       achProgress.equipped[slot] = id;
